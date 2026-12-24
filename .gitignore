@@ -1,0 +1,28 @@
+# 本地私有配置与凭据（绝不提交）
+config.json
+tasks.json
+.hf_assistant/
+*.lnk
+*.pem
+*.key
+cred.xml
+jump_cred.xml
+hostfingerprint.txt
+jump_fingerprint.txt
+.env
+# 运行日志、报告、临时文件
+logs/
+webui/logs/
+webui/data/
+reports/
+tmp/
+backups/
+# 构建产物与缓存
+__pycache__/
+*.pyc
+desktop/build/
+desktop/dist/
+*.egg-info/
+# 用户上传草稿与同步暂存
+uploads/
+sync_staging/

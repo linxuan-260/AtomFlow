@@ -1,0 +1,22 @@
+{
+  "server": {
+    "host": "cluster.example.invalid",
+    "port": 22,
+    "user": "your_username",
+    "base": "/path/to/your/project",
+    "incoming": "incoming",
+    "runs": "runs"
+  },
+  "localRoot": "C:\\AtomFlow\\workspace",
+  "pkgDir": "C:\\AtomFlow\\workspace\\packages",
+  "resultDir": "C:\\AtomFlow\\workspace\\results",
+  "backupDir": "C:\\AtomFlow\\workspace\\backups",
+  "repoDir": "C:\\AtomFlow\\repo",
+  "repo": "your-org/your-packages",
+  "branch": "main",
+  "allowedNodes": [
+    "node01",
+    "node02"
+  ],
+  "note": "复制为 config.json 后填写你自己的服务器信息；config.json 已被 .gitignore 忽略，请勿提交真实地址、账号或凭据。"
+}
