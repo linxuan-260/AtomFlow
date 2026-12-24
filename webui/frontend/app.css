@@ -587,3 +587,6 @@ code{font-family:var(--mono);background:var(--panel-2);border:1px solid var(--bo
   .upload-grid { grid-template-columns: 1fr; }
   .spec-grid { grid-template-columns: 1fr; }
 }
+
+.run-select { width: 17px; height: 17px; margin: 3px 0; flex-shrink: 0; cursor: pointer; accent-color: var(--primary); }
+.anomaly-head, .task-actions { flex-wrap: wrap; }

@@ -109,6 +109,24 @@ class Beta(unittest.TestCase):
         self.assertEqual(len(wf.list_tasks(personal, uid)), 1)
         return Path(td)
 
+    def test_shell_exit_time(self):
+        for code in (0, 17):
+            td = self.extract(ROOT / 'examples/self-check/AFcheckOK.zip', dict(type='custom'))
+            flag = td / '.atomflow-exit'
+            flag.write_text(str(code), encoding='ascii')
+            personal = td.parent.parent.parent
+            item, = wf.list_tasks(str(personal), personal.name)
+            self.assertEqual(item['exitTs'], flag.stat().st_mtime)
+            rec = dict(name='sample', node='node03', taskUuid=item['taskUuid'],
+                       submitTs=item['exitTs'] - 45, exitTs=item['exitTs'],
+                       exitCode=item['exitCode'], spec=item['spec'])
+            for delay in (1, 1500):
+                t = self.s._build_task(rec, dict(ok=True, files=[]), dict(online=True),
+                                       item['exitTs'] + delay, True)
+                self.assertEqual(t['elapsedSec'], 45)
+                self.assertEqual(t['status'], 'failed' if code else 'completed')
+                self.assertNotIn('thermo.out', t['note'])
+
     def test_folder_layout(self):
         z = self.tmp / 'SAzero1.zip'
         with zipfile.ZipFile(z, 'w') as a:

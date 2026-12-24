@@ -323,7 +323,13 @@ class LiveService:
             sig = status + '|' + reason
             with self._lock:
                 rec = self._anomalies.get(akey)
-                if rec and rec.get('active') and rec.get('sig') == sig:
+                if rec and rec.get('active') and (rec.get('sig') == sig or
+                        (status == 'stalled' and rec.get('status') == 'stalled' and
+                         rec.get('category') == t.get('reasonCategory') == 'stalled')):
+                    if status == 'stalled':
+                        rec.update(reason=reason, sig=sig)
+                    if t.get('exitCode') is not None:
+                        rec.update(elapsedSec=t['elapsedSec'], elapsedText=t['elapsedText'])
                     t['anomaly'] = dict(rec)
                     return
             # Never re-enter tasks() while building its snapshot.
@@ -502,7 +508,7 @@ class LiveService:
                    'time': m.get('submitTime') or '', 'submitTs': m.get('submitTs'),
                    'pid': m.get('pid') or '', 'taskUuid': tu,
                    'processStartTime': m.get('processStartTime') or '',
-                   'exitCode': m.get('exitCode'), 'metaStatus': m.get('status') or '',
+                   'exitCode': m.get('exitCode'), 'exitTs': m.get('exitTs'), 'metaStatus': m.get('status') or '',
                    'spec': m.get('spec'), 'command': m.get('command') or ''}
             try:
                 node = nmap.get(rec['node'])
@@ -543,7 +549,7 @@ class LiveService:
         node_name = rec.get('node', '')
         tdir = rec.get('dir', '')
         start_ts = _parse_local_time(rec.get('time'))
-        if start_ts is None and rec.get('submitTs'):
+        if rec.get('submitTs'):
             try:
                 start_ts = float(rec.get('submitTs'))
             except Exception:
@@ -652,7 +658,10 @@ class LiveService:
                     t['stageProgress'] = t['progress']
             t['updatedAt'] = (pb.get('oszicar') or {}).get('mtime')
         else:
-            t['note'] = '未发现 thermo.out 或 OSZICAR，进度未知'
+            if is_workspace and isinstance(rec.get('spec'), dict):
+                t['stageText'] = rec['spec'].get('program') or '自定义任务'
+            else:
+                t['note'] = '未发现 thermo.out 或 OSZICAR，进度未知'
 
         # ---- 运行判定 ----
         # 工作空间任务：必须 PID + 进程启动时间(/proc/pid/stat starttime) + 工作目录三者同时匹配，
@@ -778,7 +787,7 @@ class LiveService:
                 t['reasonCategory'] = 'exit_code'
                 t['reason'] = '计算进程退出码 %s（非零退出）' % exit_code
             elif rec.get('metaStatus') == 'submit_failed':
-                t.update(status='unknown', reason='提交未确认，请核对节点进程和日志后再试')
+                t.update(status='unknown', submitFailed=True, reason='提交未确认，请核对节点进程和日志后再试')
             elif isinstance(rec.get('spec'), dict):
                 # expected_outputs are recommendations. Shell commands may have no output.
                 if not has_exit:
@@ -803,7 +812,10 @@ class LiveService:
         # ---- 已运行 / ETA ----
         full_start = parsers.find_full_start(status_log)
         base_start = full_start or start_ts
-        if t['status'] == 'running':
+        if has_exit and rec.get('exitTs'):
+            t['updatedAt'] = rec['exitTs']
+            elapsed = max(0.0, rec['exitTs'] - base_start) if base_start else None
+        elif t['status'] == 'running':
             elapsed = max(0.0, now_remote - base_start) if base_start else None
         elif t['status'] == 'completed':
             if base_start and t['updatedAt'] and t['updatedAt'] > base_start:

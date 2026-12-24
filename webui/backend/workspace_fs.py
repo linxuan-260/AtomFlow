@@ -527,11 +527,12 @@ def list_tasks(personal_dir, owner_uuid=None):
             continue
         if owner_uuid and str(meta.get('ownerUuid') or '') != str(owner_uuid):
             continue
-        exit_code = None
+        exit_code = exit_ts = None
         ex_path = os.path.join(real_td, '.atomflow-exit')
         if os.path.isfile(ex_path) and not os.path.islink(ex_path) and _is_under(real_td, os.path.realpath(ex_path), strict=True):
             try:
                 with io.open(ex_path, 'r', encoding='utf-8', errors='replace') as f:
+                    exit_ts = os.fstat(f.fileno()).st_mtime
                     txt = f.read().strip().split()
                 if txt and re.match(r'^-?\d+$', txt[0]):
                     exit_code = int(txt[0])
@@ -549,6 +550,7 @@ def list_tasks(personal_dir, owner_uuid=None):
         item['taskDir'] = real_td
         item['dirName'] = nm
         item['exitCode'] = exit_code
+        item['exitTs'] = exit_ts if exit_code is not None else None
         out.append(item)
     return out
 

@@ -112,6 +112,7 @@
         wsBrowser: { visible: false, path: '', parent: '', entries: [], roots: [], loading: false, error: '', newName: '' },
         localBrowser: { visible: false, path: '', parent: '', roots: [], entries: [], loading: false, error: '' },
         wsScopeOnly: true,
+        selectedRuns: [], showHiddenRuns: false, taskPrefs: {},
         pkgTab: 'upload',
         draft: null,
         upload: { kind: 'folder', name: '', template: 'auto', scriptName: 'run.sh', scriptContent: '#!/bin/bash\necho "hello from AtomFlow task"\n', busy: false, error: '', progress: '' },
@@ -197,7 +198,7 @@
       historyTasks() { return (this.historyData && this.historyData.tasks) || []; },
       activeWorkspace() { return (this.ws && this.ws.active) ? this.ws.active : null; },
       wsWorkspaceList() { return (this.ws && this.ws.workspaces) || []; },
-      visibleTasks() {
+      scopedTasks() {
         const all = this.taskData || [];
         if (!this.ws || !this.ws.configured) return all;
         if (!this.wsScopeOnly) return all;
@@ -210,7 +211,17 @@
       myRunningCount() {
         return (this.taskData || []).filter(t => t.status === 'running' && (t.ownerType === 'mine' || t.ownerType === 'legacy_mine')).length;
       },
-      anomalyTasks() { return (this.visibleTasks || []).filter(t => t.status === 'failed' || t.status === 'stalled'); },
+      hiddenRuns() { return this.scopedTasks.filter(t => this.isHiddenRun(t)); },
+      visibleTasks() {
+        return this.showHiddenRuns ? this.hiddenRuns : this.scopedTasks.filter(t => !this.isHiddenRun(t));
+      },
+      chosenRuns() {
+        return this.visibleTasks.filter(t => this.canHideRun(t) && this.selectedRuns.includes(this.runKey(t)));
+      },
+      currentAlerts() {
+        return this.showHiddenRuns ? [] : this.visibleTasks.filter(t => ['failed', 'stalled'].includes(t.status));
+      },
+      anomalyTasks() { return this.currentAlerts.filter(t => !this.taskPrefs[this.alertKey(t)]); },
       browserTasks() { return (this.taskData || []).filter(t => t.workspace && t.taskUuid && t.ownerType === 'mine'); },
       remoteSelectedList() {
         const d = this.remoteFilesDlg || {};
@@ -1039,6 +1050,38 @@
           this.curvesDlg.loading = false;
         }
       },
+      // Local presentation only. Do not filter the task source used by other pages.
+      runKey(t) {
+        return JSON.stringify([this.activeProfile?.id, t.ownerUuid || this.activeWorkspace?.uuid,
+          t.taskUuid || [t.node, t.dir, t.name, t.startTime, t.pid]]);
+      },
+      alertKey(t) { return JSON.stringify([this.runKey(t), t.anomaly?.id || [t.status, t.reason]]); },
+      canHideRun(t) {
+        return ['completed', 'failed'].includes(t.status) ||
+          (t.status === 'unknown' && t.submitFailed);
+      },
+      isHiddenRun(t) { return this.canHideRun(t) && !!this.taskPrefs[this.runKey(t)]; },
+      markLocal(keys, value) {
+        for (const key of keys) {
+          if (value) this.taskPrefs[key] = true;
+          else delete this.taskPrefs[key];
+        }
+        try { localStorage.setItem('af_task_view_v1', JSON.stringify(this.taskPrefs)); }
+        catch (_) { EP.ElMessage.warning('无法保存到本机，本次选择仅在当前窗口有效'); }
+      },
+      toggleHiddenView() {
+        this.selectedRuns = [];
+        this.showHiddenRuns = !this.showHiddenRuns;
+      },
+      moveRuns() {
+        const restore = this.showHiddenRuns;
+        const keys = this.chosenRuns.map(t => this.runKey(t));
+        if (!keys.length) return;
+        this.markLocal(keys, !restore);
+        this.selectedRuns = [];
+        if (!this.hiddenRuns.length) this.showHiddenRuns = false;
+        EP.ElMessage.success((restore ? '已恢复 ' : '已从本机列表隐藏 ') + keys.length + ' 项');
+      },
       // ---------- anomaly detail ----------
       openAnomalyDetail(t) { this.anomalyDlg.visible = true; this.anomalyDlg.task = t; },
       anomalyLogText(t) { return (((t || {}).anomaly || {}).logTail || []).join('\n'); },
@@ -1465,6 +1508,10 @@
       'logDlg.visible'(v) { if (!v && this._logTimer) { clearInterval(this._logTimer); this._logTimer = null; } }
     },
     async mounted() {
+      try {
+        const saved = JSON.parse(localStorage.getItem('af_task_view_v1'));
+        if (saved && typeof saved === 'object' && !Array.isArray(saved)) this.taskPrefs = saved;
+      } catch (_) { /* leave tasks visible if local storage is unavailable */ }
       try { const th = localStorage.getItem('hf_theme'); this.dark = th ? (th === 'dark') : true; } catch (e) { /* ignore */ }
       this.applyTheme();
       try { const ar = localStorage.getItem('hf_auto'); if (ar !== null) this.autoRefresh = ar === '1'; } catch (e) { /* ignore */ }
@@ -1896,12 +1943,20 @@
             </template>
           </div>
           <div class="small muted ws-note">共享 Linux 账户模式仅提供应用层防误操作，无法保证成员之间的安全隔离 · 内测版本已关闭远程删除与远程终止任务功能 · 旧版任务只读展示（无法确认归属时显示未识别）</div>
+          <div class="ws-task-bar card">
+            <el-button size="small" @click="toggleHiddenView" :disabled="!showHiddenRuns && !hiddenRuns.length">{{ showHiddenRuns ? '返回任务列表' : '已隐藏 (' + hiddenRuns.length + ')' }}</el-button>
+            <el-button size="small" type="primary" :disabled="!chosenRuns.length" @click="moveRuns">{{ showHiddenRuns ? '恢复所选' : '隐藏所选' }} ({{ chosenRuns.length }})</el-button>
+            <span class="small muted">仅影响本机列表，保留历史记录和服务器文件</span>
+            <span style="flex:1"></span>
+            <el-button v-if="currentAlerts.length > anomalyTasks.length" size="small" @click="markLocal(currentAlerts.map(alertKey), false)">重新显示提醒 ({{ currentAlerts.length - anomalyTasks.length }})</el-button>
+          </div>
           <div v-if="anomalyTasks.length" class="anomaly-panel">
-            <div v-for="t in anomalyTasks" :key="'an-' + t.name" class="card anomaly-card" :class="t.status">
+            <div v-for="t in anomalyTasks" :key="alertKey(t)" class="card anomaly-card" :class="t.status">
               <div class="anomaly-head">
                 <span class="anomaly-title">{{ t.status === 'failed' ? '🔴 计算任务异常退出' : '🟠 计算任务疑似卡死' }}</span>
                 <span class="spacer"></span>
                 <span class="small muted" v-if="t.anomaly && t.anomaly.detectedText">检测于 {{ t.anomaly.detectedText }} · 已保留最后 100 行日志</span>
+                <el-button size="small" aria-label="关闭本次提醒" @click="markLocal([alertKey(t)], true)">× 关闭提醒</el-button>
               </div>
               <div class="anomaly-body">
                 <div class="an-row"><span class="k">任务名称：</span><b>{{ t.name }}</b></div>
@@ -1920,12 +1975,13 @@
             <span class="spacer"></span>
             <el-button size="small" @click="refresh(true)">刷新</el-button>
           </div>
-          <div v-if="!visibleTasks.length" class="empty">{{ ws.configured ? '当前工作空间暂无任务（可取消「仅当前工作空间」查看其他/未识别旧记录）' : '暂无任务记录（tasks.json 为空）' }}</div>
+          <div v-if="!visibleTasks.length" class="empty">{{ showHiddenRuns ? '暂无隐藏任务' : hiddenRuns.length ? '当前列表为空，可在「已隐藏」中恢复任务' : ws.configured ? '当前工作空间暂无任务（可取消「仅当前工作空间」查看其他/未识别旧记录）' : '暂无任务记录（tasks.json 为空）' }}</div>
           <div class="tasks-grid">
-            <div v-for="t in visibleTasks" :key="taskKey(t)" class="card task-card" :class="t.status">
+            <div v-for="t in visibleTasks" :key="runKey(t)" class="card task-card" :class="t.status">
               <div class="accent"></div>
               <div class="task-body">
                 <div class="task-top">
+                  <input v-if="canHideRun(t)" class="run-select" type="checkbox" v-model="selectedRuns" :value="runKey(t)" :aria-label="'选择任务 ' + t.name" />
                   <div>
                     <div class="task-name">{{ t.name }} <span class="owner-tag" :class="ownerClass(t)">{{ t.ownerLabel || '未识别任务' }}</span><span v-if="t.readOnly" class="ro-tag">只读</span></div>
                     <div class="task-meta">{{ t.node }}<span v-if="t.gpu"> · {{ t.gpu }}</span><span v-if="t.kind"> · {{ kindText(t.kind) }}</span><span v-if="t.ownerIdentifier"> · 归属 {{ t.ownerIdentifier }}</span><span v-if="t.taskUuid"> · 任务 UUID {{ String(t.taskUuid).slice(0, 8) }}…</span></div>
@@ -1951,6 +2007,7 @@
                 <div v-if="t.note && !t.reason" class="task-note">⚠ {{ t.note }}</div>
               </div>
               <div class="task-actions">
+                <el-button v-if="t.anomaly" size="small" @click="openAnomalyDetail(t)">异常详情</el-button>
                 <el-button size="small" @click="openLog(t)">查看日志</el-button>
                 <el-button size="small" @click="openCurves(t)">查看曲线</el-button>
                 <el-button size="small" v-if="t.workspace && t.taskUuid" @click="openRemoteFiles(t)">浏览结果</el-button>
