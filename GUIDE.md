@@ -86,7 +86,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./desktop/build_installer.ps
 
 - 不同成员的 GitHub 仓库目录结构不同，AtomFlow 不再假设报告一定放在根目录的 `计算结果/`。
 - 在「GitHub 同步」页可直接编辑并保存当前服务器的 **上传目录（仓库内路径）**；也可在「服务器配置管理 → 编辑」中修改同一字段。
-- 支持例如 `results`、`archive/results`、`A/B/计算结果`；留空、`.` 或 `/` 表示直接上传到仓库根目录。每个服务器配置独立保存，默认值 `计算结果` 保持旧仓库兼容。
+- 支持例如 `results`、`archive/results`、`A/B/计算结果`；留空、`.` 或 `/` 表示直接上传到仓库根目录。每个服务器配置独立保存：已有旧配置保留原上传目录（默认 `计算结果` 兼容旧仓库），新建配置默认 `results`。
 - 推送路径为 `<上传目录>/<任务名>/<时间>/report.tar.gz`（同时写 `metadata.json`）；若目标目录已有不同结果，会拒绝覆盖并提示，不会破坏已有文件。
 - 标准计算包批量同步与 SFTP 结果浏览器发布都使用该配置；GitHub 仍为可选功能。
 

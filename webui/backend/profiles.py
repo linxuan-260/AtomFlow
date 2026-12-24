@@ -222,7 +222,13 @@ def normalize(raw, existing=None):
     if not re.match(r'^[A-Za-z0-9_./-]{1,64}$', branch):
         raise ProfileError('GitHub 分支名不合法')
     repo_dir = local_dir('repoDir', 'repoDir', '')
-    repo_path_raw = pick('repoPath', base_legacy.get('repoPath', '计算结果'))
+    # 兼容旧配置：已有服务器配置缺少 repoPath 时保留旧上传目录「计算结果」；
+    # 新建服务器配置默认使用通用目录 results（可按各自仓库结构修改，留空=仓库根目录）。
+    if ex:
+        repo_default = base_legacy.get('repoPath') if base_legacy.get('repoPath') is not None else (ex.get('repoPath') if ex.get('repoPath') is not None else '计算结果')
+    else:
+        repo_default = 'results'
+    repo_path_raw = pick('repoPath', repo_default)
     try:
         repo_path = archive_git.normalize_repo_path(repo_path_raw)
     except ValueError as e:

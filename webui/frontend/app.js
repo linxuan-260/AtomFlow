@@ -746,7 +746,7 @@
           repo: base.repo != null ? base.repo : (isEdit ? '' : (act.repo || '')),
           branch: base.branch || (isEdit ? 'main' : (act.branch || 'main')),
           repoDir: base.repoDir || (isEdit ? '' : (act.repoDir || '')),
-          repoPath: base.repoPath != null ? base.repoPath : (isEdit ? '' : (act.repoPath != null ? act.repoPath : '计算结果')),
+          repoPath: base.repoPath != null ? base.repoPath : (isEdit ? '' : 'results'),
           gpumdPath: base.gpumdPath || '', vaspPath: base.vaspPath || '',
           rememberPassword: isEdit ? !!base.hasStoredPassword : (base.rememberPassword == null ? true : !!base.rememberPassword),
           autoLogin: !!base.autoLogin,
