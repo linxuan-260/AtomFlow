@@ -326,6 +326,7 @@ public static class HfSsh
         {
             var sb = new System.Text.StringBuilder();
             var attr = c.GetAttributes(remotePath);
+            if (attr.IsSymbolicLink) return "ERR|Symbolic link";
             if (!attr.IsDirectory)
             {
                 string nm = remotePath.TrimEnd('/');
@@ -333,7 +334,7 @@ public static class HfSsh
                 if (k >= 0) nm = nm.Substring(k + 1);
                 long sz = 0; try { sz = attr.Size; } catch { }
                 string mt = ""; try { mt = attr.LastWriteTimeUtc.ToString("o"); } catch { }
-                sb.Append("F|" + sz + "|" + mt + "|" + nm + "\n");
+                sb.Append("S|" + sz + "|" + mt + "|" + nm + "\n");
                 return sb.ToString();
             }
             foreach (var f in c.ListDirectory(remotePath))

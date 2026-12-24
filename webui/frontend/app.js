@@ -908,7 +908,7 @@
       kindText(k) { return ({ gpumd: 'GPUMD', vasp: 'VASP' })[k] || '—'; },
       needText(pkg) {
         const p = this.pkgs.find(x => x.name === pkg);
-        const n = (p && p.need) || { cpu: 20, gpu: 0 };
+        const n = (p && p.need) || { cpu: '?', gpu: '?' };
         return 'CPU ' + n.cpu + ' 核 · GPU ' + n.gpu + ' 块';
       },
       nodeSummary(node) {
@@ -1122,6 +1122,7 @@
           });
           if (r.ok === false) {
             if (r.needs_gpu_ack && r.gpu_check) {
+              this.submitDlg.gpuAck = false;
               this.submitDlg.pre = Object.assign({}, this.submitDlg.pre || {}, { gpu_check: r.gpu_check, requires_gpu_ack: true });
               this.openGpuWarn(r.gpu_check, 'submit');
             } else {
@@ -1160,12 +1161,12 @@
       },
       doFetch(pkg) {
         if (!pkg) { EP.ElMessage.warning('请选择计算包'); return; }
-        this.confirmThen('将调用 hf.ps1 fetch ' + pkg + '：从超算下载最新报告到本地「计算结果」并归档推送到 GitHub，是否继续？', () => {
+        this.confirmThen('将调用 hf.ps1 fetch ' + pkg + '：从超算下载最新报告到本地「计算结果」，不推送到 GitHub，是否继续？', () => {
           this.runAction('拉取结果 · ' + pkg, () => jpost('/api/actions/fetch', { package: pkg }));
         });
       },
       doSync() {
-        this.confirmThen('将调用 hf.ps1 sync：把本地「计算结果」下所有未归档报告提交并推送到 GitHub（' + ((this.meta && this.meta.config && this.meta.config.branch) || 'main') + '），是否继续？', () => {
+        this.confirmThen('批量同步至 ' + ((this.meta && this.meta.config && this.meta.config.repo) || '未配置仓库') + '，把本地「计算结果」下所有未归档报告提交并推送到 GitHub（' + ((this.meta && this.meta.config && this.meta.config.branch) || 'main') + '），是否继续？', () => {
           this.runAction('同步归档计算结果', () => jpost('/api/actions/sync', {}));
         });
       },
@@ -1303,7 +1304,8 @@
         d.submitting = true; d.out = ''; d.error = '';
         try {
           const r = await jpost('/api/tasks/custom/submit', { draftId: this.draft.id, node: d.node, token: d.pre.token, confirm: true, runCommand: d.command, gpu_ack: !!d.gpuAck });
-          if (r && r.ok === false) { d.error = r.error || '提交失败'; d.out = (r.out || '') + (r.needs_gpu_ack ? '' : ''); return; }
+          if (r && r.ok === false) { d.error = r.error || '提交失败'; d.out = r.out || '';
+            if (r.needs_gpu_ack) { d.gpuAck = false; d.pre = { ...d.pre, requires_gpu_ack: true, gpu_check: r.gpu_check }; } return; }
           d.out = (r.mock ? '[模拟模式] ' : '') + (r.out || '已提交');
           EP.ElMessage.success(r.mock ? '模拟提交成功（未执行脚本）' : '自定义任务已提交');
           await this.refresh(true);
@@ -2126,7 +2128,7 @@
           <div class="card">
             <div class="card-head">
               <span class="title">拉取新结果（标准计算包）</span>
-              <span class="hint">下载超算最新 *_report.tar.gz 到本地并归档（hf.ps1 fetch）</span>
+              <span class="hint">下载超算最新 *_report.tar.gz 到本地（不推送）</span>
               <span class="spacer"></span>
               <el-select v-model="fetchPkg" placeholder="选择计算包" style="width:220px" size="small">
                 <el-option v-for="p in pkgs" :key="p.name" :label="p.name" :value="p.name"></el-option>
@@ -2200,11 +2202,11 @@
           <div class="card">
             <div class="card-head">
               <span class="title">同步归档计算结果</span>
-              <span class="hint">调用 hf.ps1 sync → Archive-Result：把本地「计算结果」中的报告提交并 push 到 origin/{{ meta && meta.config ? meta.config.branch : 'main' }}</span>
+              <span class="hint">批量同步：把本地「计算结果」中的报告提交并 push 到 origin/{{ meta && meta.config ? meta.config.branch : 'main' }}</span>
               <span class="spacer"></span>
               <el-button size="small" type="primary" :loading="actionBusy" @click="doSync()">同步归档</el-button>
             </div>
-            <div class="small muted">说明：复用 hf.ps1 的归档逻辑（force add 小报告、metadata 去重、提交并推送）；不会修改超算上的任何文件。</div>
+            <div class="small muted">说明：仅同步通过检查且不超过 5 MiB 的报告，推送后核对远端提交；不会修改超算上的任何文件。</div>
             <div v-if="actionOut" style="margin-top:10px">
               <div class="small muted" style="margin-bottom:6px">{{ actionTitle }}</div>
               <pre class="mono out-pre">{{ actionOut }}</pre>
@@ -2478,7 +2480,7 @@
         <div v-else-if="submitDlg.pre && submitDlg.pre.error" class="err-banner">⚠ {{ submitDlg.pre.error }}</div>
         <div v-else class="empty">正在检查资源…</div>
         <div class="muted small" v-if="submitDlg.pre && submitDlg.pre.ok">
-          目标 {{ submitDlg.node }} · 需要 CPU {{ submitDlg.pre.need.cpu }} 核 / GPU {{ submitDlg.pre.need.gpu }} 块 · 估算空闲 CPU {{ submitDlg.pre.free_cpu }} 核
+          命令 bash {{ submitDlg.pre.need.script }} {{ submitDlg.pre.need.arg }} · 目标 {{ submitDlg.node }} · 需要 CPU {{ submitDlg.pre.need.cpu }} 核 / GPU {{ submitDlg.pre.need.gpu }} 块 · 估算空闲 CPU {{ submitDlg.pre.free_cpu }} 核
         </div>
         <div style="display:flex;justify-content:space-between;margin-top:16px">
           <el-button @click="submitDlg.step = 1">上一步</el-button>
@@ -2827,7 +2829,8 @@
       <div class="card-head"><span class="title">GitHub 上传预览（与本地下载分离）</span><span class="spacer"></span>
         <span class="small muted">允许 {{ remoteFilesDlg.preview.includedCount }} 个（{{ fmtBytes(remoteFilesDlg.preview.includedSize) }}） · 排除 {{ remoteFilesDlg.preview.excludedCount }} 个</span>
       </div>
-      <div class="small muted">{{ remoteFilesDlg.preview.note }}</div>
+      <div class="small muted">{{ remoteFilesDlg.preview.target }} · {{ remoteFilesDlg.preview.note }}
+        <div v-for="f in remoteFilesDlg.preview.included" :key="f.path">{{ f.path }} · {{ fmtBytes(f.size) }}</div></div>
       <div v-if="remoteFilesDlg.preview.excluded && remoteFilesDlg.preview.excluded.length" style="margin-top:6px">
         <div class="small" style="color:#fbbf24">已自动排除的受限制文件（不会同步至 GitHub）：</div>
         <div class="chip-list"><span v-for="e in remoteFilesDlg.preview.excluded" :key="'ex-' + e.path" class="chip">{{ e.path }} · {{ fmtBytes(e.size || 0) }}</span></div>

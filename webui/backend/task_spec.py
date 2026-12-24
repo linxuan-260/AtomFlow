@@ -94,6 +94,8 @@ def safe_rel_path(rel):
 def is_restricted(rel, extra_patterns=None):
     s = str(rel or '').replace('\\', '/').strip('/')
     base = s.split('/')[-1]
+    if any(part.lower() in ('.ssh', '.git') for part in s.split('/')):
+        return True
     for r in RESTRICTED_RE:
         if r.search(base) or r.search(s):
             # 排除 conftest 占位规则的误伤通过精确匹配已含无意义；保留其他
@@ -111,6 +113,8 @@ def is_restricted(rel, extra_patterns=None):
 def is_restricted_any(rel):
     s = str(rel or '').replace('\\', '/').strip('/')
     base = s.split('/')[-1]
+    if any(part.lower() in ('.ssh', '.git') for part in s.split('/')):
+        return True
     for r in RESTRICTED_RE:
         if r.search(base) or r.search(s):
             return True
@@ -408,16 +412,14 @@ def sync_filter(paths, extra_patterns=None):
 def scan_tar_restricted(tar_path, extra_patterns=None):
     bad = []
     try:
-        tf = tarfile.open(tar_path, 'r:*')
-    except Exception:
-        return bad
-    try:
-        for m in tf.getmembers():
-            nm = m.name.lstrip('./')
-            if is_restricted(nm, extra_patterns):
-                bad.append(nm)
-    finally:
-        tf.close()
+        with tarfile.open(tar_path, 'r:gz') as tf:
+            for member in tf:
+                nm = safe_rel_path(member.name) if member.name not in ('.', './') else '.'
+                if (not (member.isfile() or member.isdir()) or is_restricted(nm, extra_patterns)
+                        or nm.lower().endswith(('.tar.gz', '.zip', '.tgz', '.tar', '.7z', '.rar'))):
+                    bad.append(nm)
+    except (OSError, EOFError, tarfile.TarError, SpecError):
+        return ['无法验证报告']
     return bad
 
 

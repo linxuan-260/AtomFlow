@@ -186,7 +186,7 @@ try {
             if ($t -eq 'L') { continue }  # 不跟随符号链接
             $dt = ''
             try { $dt = ([datetime]::Parse($p[2]).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss')) } catch { $dt = [string]$p[2] }
-            $list += @{ name = $nm; type = $(if ($t -eq 'D') { 'dir' } else { 'file' }); size = [int64]$p[1]; mtime = $dt }
+            $list += @{ single = ($t -eq 'S'); name = $nm; type = $(if ($t -eq 'D') { 'dir' } else { 'file' }); size = [int64]$p[1]; mtime = $dt }
         }
         return $list
     }
@@ -209,7 +209,7 @@ try {
         if ($rel) { [void](Test-SafeRel $rel) }
         $remote = if ($rel) { $taskDir + '/' + $rel } else { $taskDir }
         $entries = @(Get-SftpEntries $remote $auth)
-        if ($entries.Count -eq 1 -and $entries[0].type -eq 'file') {
+        if ($entries.Count -eq 1 -and $entries[0].single) {
             [void]$out.Add(@{ rel = $rel; size = $entries[0].size })
             return
         }
@@ -299,7 +299,7 @@ PYEOF
         return ($LASTEXITCODE -eq 0)
     }
     function Get-WsRepoZips {
-        $out = & git -C $Cfg.repoDir -c core.quotepath=false ls-tree -r -l ('origin/' + $Cfg.branch) -- scripts 2>$null
+        $out = & git -C $Cfg.repoDir -c core.quotepath=false ls-tree -r -l ('origin/' + $Cfg.branch) '--' scripts 2>$null
         $list = @()
         foreach ($line in @($out)) {
             if ($line -notmatch '\.zip$') { continue }
@@ -335,6 +335,20 @@ PYEOF
             return ($n -gt 0)
         } catch { return $false }
     }
+    function Add-GpuGuard($payload, [string]$body) {
+        if (@($payload.gpuIds).Count -eq 0) { return $body }
+        $approved = (@($payload.approvedPids) | ForEach-Object { [int]$_ }) -join ' '
+        $guard = @'
+apps=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader,nounits) || { echo GPU_CHECK_FAILED; exit 1; }
+for pid in $apps; do
+  case " {{APPROVED}} " in
+    *" $pid "*) ;;
+    *) echo "GPU_BUSY PID=$pid 请重新检查显卡"; exit 1 ;;
+  esac
+done
+'@
+        return $guard.Replace('{{APPROVED}}', $approved) + "`n" + $body
+    }
     function Invoke-NodeBash([string]$node, [string]$bashBody, [int]$timeoutSec = 90) {
         $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($bashBody -replace "`r`n", "`n")))
         $inner = 'timeout ' + $timeoutSec + ' ssh -o BatchMode=yes -o ConnectTimeout=8 ' + $node + ' "echo ' + $b64 + ' | base64 -d | bash -s" 2>&1'
@@ -345,7 +359,7 @@ PYEOF
         $b = @'
 BASE='{{BASE}}'; NAME='{{NAME}}'; TDIR='{{TDIR}}'; MODE='{{MODE}}'; NL='{{NL}}'
 D="$TDIR"
-if [ -z "$D" ] || [ ! -d "$D" ]; then
+if [ -z "$D" ]; then
   D=""
   for c in $(ls -1dt "$BASE/runs/$NAME"/*/ 2>/dev/null); do
     if [ -f "$c/start.sh" ]; then D="$c"; break; fi
@@ -480,9 +494,9 @@ echo "HOST=$H"; echo "MODEL=$MD"; echo "PHYS=$PH"; echo "LOG=$LO"; echo "VIS=$VI
 nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>/dev/null | while IFS= read -r l; do echo "GPU=$l"; done
 nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader,nounits 2>/dev/null | while IFS= read -r l; do echo "GPUAPP=$l"; done
 echo "PSBEGIN"
-ps -eo pid,comm,etimes,pcpu,pmem,rss,args --no-headers 2>/dev/null | awk '$4+0 >= 5.0 || $2 ~ /^(vasp_std|vasp_gam|vasp_ncl|vasp|gpumd|nep)$/ || $7 ~ /start\.sh/ || $7 ~ /collect\.py/ || $7 ~ /check\.py/ {print}' | head -60
+ps -eo pid,comm,etimes,pcpu,pmem,rss,args --no-headers 2>/dev/null | awk '$4+0 >= 5.0 || $2 ~ /^(vasp_std|vasp_gam|vasp_ncl|vasp|gpumd|nep)$/ || $0 ~ /[a]tomflow-worker|[s]tart\.sh/ || $7 ~ /collect\.py/ || $7 ~ /check\.py/ {print}'
 echo "PSEND"
-PIDS=$(ps -eo pid,comm,args --no-headers 2>/dev/null | awk '$2 ~ /^(vasp_std|vasp_gam|vasp_ncl|vasp|gpumd|nep)$/ || $0 ~ /start\.sh/ {print $1}' | sort -u)
+PIDS=$(ps -eo pid,comm,args --no-headers 2>/dev/null | awk '$2 ~ /^(vasp_std|vasp_gam|vasp_ncl|vasp|gpumd|nep)$/ || $0 ~ /[a]tomflow-worker|[s]tart\.sh/ {print $1}' | sort -u)
 echo "CWDBEGIN"
 for p in $PIDS; do echo "CWD=$p|$(readlink /proc/$p/cwd 2>/dev/null)"; done
 echo "CWDEND"
@@ -559,8 +573,8 @@ rm -rf "$T"
                 try { $fetchOut = (& git -C $repoDir fetch origin $refspec 2>&1 | Out-String) } catch { $fetchOut = [string]$_ }
                 $fetchOk = ($LASTEXITCODE -eq 0)
                 $commit = (& git -C $repoDir rev-parse ('origin/' + $branch) 2>$null | Out-String).Trim()
-                $date = (& git -C $repoDir log -1 --format=%ci ('origin/' + $branch) 2>$null | Out-String).Trim()
-                $tree = & git -C $repoDir -c core.quotepath=false ls-tree -r -l ('origin/' + $branch) -- scripts 2>$null
+                $date = (& git -C $repoDir log -1 '--format=%ci' ('origin/' + $branch) 2>$null | Out-String).Trim()
+                $tree = & git -C $repoDir -c core.quotepath=false ls-tree -r -l ('origin/' + $branch) '--' scripts 2>$null
             } else {
                 $fetchOut = 'GitHub 为可选项：当前未配置仓库/分支或未安装 Git。标准计算包不可用，但本地上传、模板和 SFTP 结果下载不需要 Git。'
             }
@@ -661,7 +675,7 @@ echo '[incoming]'; ls -1t '{{BASE}}/{{INC}}' 2>/dev/null | head -30
             $singleFile = $false
             $idx = $remote.LastIndexOf('/')
             $baseName = if ($idx -ge 0) { $remote.Substring($idx + 1) } else { $remote }
-            if ($rel -and $entries.Count -eq 1 -and $entries[0].type -eq 'file' -and $entries[0].name -eq $baseName) { $singleFile = $true }
+            if ($rel -and $entries.Count -eq 1 -and $entries[0].single -and $entries[0].name -eq $baseName) { $singleFile = $true }
             Emit @{ ok = $true; data = @{ ok = $true; taskDir = $taskDir; relPath = $rel; isFile = $singleFile; entries = $entries; count = $entries.Count } }
         }
 
@@ -711,7 +725,7 @@ echo '[incoming]'; ls -1t '{{BASE}}/{{INC}}' 2>/dev/null | head -30
             if (-not $command -or $command.Length -gt 2000 -or $command -match "[`r`n`0]") { throw '运行命令不合法' }
             $localZip = [string]$p.localZipPath
             if (-not $localZip -or -not (Test-Path -LiteralPath $localZip)) { throw '本地上传包不存在' }
-            $gpuIds = @(); if ($p.gpuIds) { $gpuIds = @($p.gpuIds) }
+            $gpuIds = @(); if ($null -ne $p.gpuIds) { $gpuIds = @($p.gpuIds) }
             $cpuCores = 0; try { $cpuCores = [int]$p.cpuCores } catch { }
             $remoteTaskDir = ''; $taskUuid = ''; $specJson = ($p.spec | ConvertTo-Json -Depth 10 -Compress)
             try {
@@ -733,17 +747,15 @@ echo '[incoming]'; ls -1t '{{BASE}}/{{INC}}' 2>/dev/null | head -30
                 if (-not $er -or -not $er.ok) { throw ('解压计算包失败: ' + $(if ($er) { [string]$er.error } else { '无输出' })) }
                 # 用户已确认运行命令：仅在此时、仅在目标节点执行（不执行任何未确认的预检查脚本）
                 $b64cmd = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($command))
-                $tpl = @'
-cd {{DIR}}
-CMD=$(echo '{{B64}}' | base64 -d)
-nohup bash -c "$CMD" > atomflow_run.log 2>&1 < /dev/null &
-echo PID=$!
-'@
+                $tpl = [IO.File]::ReadAllText((Join-Path $ScriptDir 'worker.sh'), $Utf8NoBom)
                 $body = $tpl.Replace('{{DIR}}', (Quote-Bash $remoteTaskDir)).Replace('{{B64}}', $b64cmd)
-                $lr = Invoke-NodeBash $node $body 60
+                $lr = Invoke-NodeBash $node (Add-GpuGuard $p $body) 60
                 $lout = [string]$lr.Out
                 $pidv = ''
-                if ($lout -match 'PID\s+(\d+)') { $pidv = $Matches[1] }
+                if ($lr.Code -ne 0 -or $lout -notmatch '(?m)^(?:Started )?PID[=\s]+(\d+)\b') {
+                    throw ('未确认启动 PID，请先检查任务目录，勿重复提交。' + $lout)
+                }
+                $pidv = $Matches[1]
                 $st = ''; $cwd = ''
                 if ($pidv) {
                     $chkBody = "p=" + $pidv + "`nst=`$(awk '{print `$22}' /proc/`$p/stat 2>/dev/null)`ncw=`$(readlink /proc/`$p/cwd 2>/dev/null)`necho ST=`$st`necho CWD=`$cw"
@@ -807,7 +819,7 @@ echo PID=$!
             if ($preArg -and $preArg -notmatch '^[A-Za-z0-9_-]{1,32}$') { throw '预检查参数不合法' }
             if ($startArg -notmatch '^[A-Za-z0-9_-]{1,32}$') { throw '启动参数不合法' }
             $gpuIds = @()
-            if ($p.gpuIds) { $gpuIds = @($p.gpuIds) }
+            if ($null -ne $p.gpuIds) { $gpuIds = @($p.gpuIds) }
             $cpuCores = 0
             try { $cpuCores = [int]$p.cpuCores } catch { $cpuCores = 0 }
 
@@ -837,25 +849,23 @@ echo PID=$!
                 $ep = @{ mode = 'extract_package'; personalDir = $personalDir; ownerUuid = $ownerUuid; taskDir = $remoteTaskDir }
                 $er = Parse-WsBlock ([string](Invoke-RemoteWs 'extract_package' ($ep | ConvertTo-Json -Compress -Depth 6)).Out)
                 if (-not $er -or -not $er.ok) { throw ('解压计算包失败: ' + $(if ($er) { [string]$er.error } else { '无输出' })) }
-                if ($preArg) {
-                    $preRunCmd = "cd " + (Quote-Bash $remoteTaskDir) + " && bash start.sh " + $preArg
-                    $preRun = Invoke-NodeBash $node $preRunCmd 240
-                    if ($preRun.Code -ne 0) {
-                        $ptxt = ([string]$preRun.Out).Trim()
-                        if ($ptxt.Length -gt 240) { $ptxt = $ptxt.Substring(0, 240) }
-                        throw ('计算包预检查失败（start.sh ' + $preArg + '）：' + $ptxt)
-                    }
+                $launch = 'cd ' + (Quote-Bash $remoteTaskDir) + ' && bash start.sh ' + $startArg
+                if ($pkg -eq 'Hf_check') {
+                    $cmd64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('bash run.sh quick'))
+                    $tpl = [IO.File]::ReadAllText((Join-Path $ScriptDir 'worker.sh'), $Utf8NoBom)
+                    $launch = $tpl.Replace('{{DIR}}', (Quote-Bash $remoteTaskDir)).Replace('{{B64}}', $cmd64)
                 }
-                $launch = "cd '" + ($remoteTaskDir -replace "'", "'\''") + "' && bash start.sh " + $startArg
-                $lr = Invoke-NodeBash $node $launch 120
+                $lr = Invoke-NodeBash $node (Add-GpuGuard $p $launch) 120
                 $lout = [string]$lr.Out
                 $pidv = ''
-                if ($lout -match 'PID\s+(\d+)') { $pidv = $Matches[1] }
-                $st = ''
-                $cwd = ''
+                if ($lr.Code -ne 0 -or $lout -notmatch '(?m)^(?:Started )?PID[=\s]+(\d+)\b') {
+                    throw ('未确认启动 PID，请先检查任务目录，勿重复提交。' + $lout)
+                }
+                $pidv = $Matches[1]
+                $st = ''; $cwd = ''
                 if ($pidv) {
-                    $chk = "p=" + $pidv + "; st=$(awk '{print `$22}' /proc/`$p/stat 2>/dev/null); cw=$(readlink /proc/`$p/cwd 2>/dev/null); echo ST=`$st; echo CWD=`$cw; echo RUN=$(awk '{print `$22}' /proc/`$p/stat 2>/dev/null | wc -c)"
-                    $cr = Invoke-NodeBash $node $chk 30
+                    $chkBody = "p=" + $pidv + "`nst=`$(awk '{print `$22}' /proc/`$p/stat 2>/dev/null)`ncw=`$(readlink /proc/`$p/cwd 2>/dev/null)`necho ST=`$st`necho CWD=`$cw"
+                    $cr = Invoke-NodeBash $node $chkBody 30
                     $ct = [string]$cr.Out
                     if ($ct -match 'ST=(\d+)') { $st = $Matches[1] }
                     if ($ct -match 'CWD=([^\r\n]+)') { $cwd = $Matches[1].Trim() }

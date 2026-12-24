@@ -653,9 +653,8 @@ class DesktopApp:
                         t.get('node', '—'), t.get('stageText', '—'), t.get('elapsedText', '—')), '✓ ' + APP_NAME)
                 elif st == 'running' and ost in ('completed', 'failed', 'stalled', 'inactive', 'unknown'):
                     self.notify('任务开始运行：%s @ %s' % (nm, t.get('node', '—')), APP_NAME)
-            for key, old in self.prev_tasks.items():
-                if old.get('status') == 'running' and key not in cur:
-                    self.notify('任务异常：%s 已从任务记录中消失（原节点 %s）。' % (old.get('name') or key, old.get('node', '—')), '⚠ ' + APP_NAME)
+            # Missing rows can mean a profile change or an incomplete SSH snapshot.
+            # Report only positive evidence from the task status above.
         self.prev_tasks = cur
 
     def monitor_loop(self):

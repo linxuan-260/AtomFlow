@@ -16,18 +16,14 @@ import workspace_fs
 import uploads
 import task_spec as ts
 import profiles
-from mock import MockService, NEED, DEFAULT_NEED
+from mock import MockService
+from package_plan import plan
+import shutil
+import tempfile
+import archive_git
+import fnmatch
 import re
 import posixpath
-
-START_ARGS = {
-    'task_cpu_a': 'scan', 'task_cpu_b': 'task_cpu_b', 'task_gpu_d': 'full', 'task_vasp_c': 'check92',
-    'task_check': 'full', 'task_gpu_e': 'full', 'task_gpu_f': 'full',
-}
-START_PRE = {
-    'task_cpu_a': 'inspect', 'task_cpu_b': 'inspect', 'task_gpu_d': 'smoke', 'task_vasp_c': 'inspect',
-    'task_check': 'smoke', 'task_gpu_e': 'smoke', 'task_gpu_f': 'smoke',
-}
 
 def _webui_dir():
     if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
@@ -311,13 +307,13 @@ class LiveService:
         items.sort(key=lambda r: -(r.get('detectedAt') or 0))
         return items
 
-    def _finalize_anomaly(self, t, now):
+    def _finalize_anomaly(self, t, now, snapshot=None):
         """异常（failed/stalled）时保存最后 100 行日志与异常记录（同一异常复用同一 id）；
         工作空间任务按 taskUuid 区分同名任务；连接失败（unreachable）不清除已有异常；恢复/完成则解除 active。"""
         name = t.get('name') or ''
         akey = str(t.get('taskUuid') or name)
         status = t.get('status')
-        if status == 'unreachable':
+        if status in ('unreachable', 'unknown'):
             with self._lock:
                 rec = self._anomalies.get(akey)
                 t['anomaly'] = dict(rec) if (rec and rec.get('active')) else None
@@ -330,17 +326,16 @@ class LiveService:
                 if rec and rec.get('active') and rec.get('sig') == sig:
                     t['anomaly'] = dict(rec)
                     return
-            log_lines = []
-            log_path = ''
-            try:
-                if t.get('taskUuid'):
-                    lg = self.task_log(name, 100, task_uuid=t.get('taskUuid'))
-                else:
-                    lg = self.task_log(name, 100)
-                log_lines = ((lg or {}).get('text') or '').splitlines()[-100:]
-                log_path = (lg or {}).get('path') or ''
-            except Exception as e:
-                log_lines = ['(读取日志失败: %s)' % e]
+            # Never re-enter tasks() while building its snapshot.
+            pb = snapshot or {}
+            log_lines, log_path = [], ''
+            for key, path in [('log_tail', 'log_path'), ('vasp_log_tail', 'vasp_log_path'),
+                              ('status_log', 'status_path')]:
+                if pb.get(key):
+                    log_lines = pb[key].splitlines()[-100:]
+                    log_path = pb.get(path) or ''
+                    if t.get('fatalLine') in log_lines or not t.get('fatalLine'):
+                        break
             rec = {
                 'id': '%s-%d-%s' % (akey, int(now), secrets.token_hex(2)),
                 'name': name, 'taskUuid': t.get('taskUuid') or '', 'status': status, 'sig': sig, 'reason': reason,
@@ -598,6 +593,10 @@ class LiveService:
         reports = [f.get('path') for f in files if str(f.get('path', '')).lower().endswith('.tar.gz')]
         if not reports:
             reports = pb.get('reports') or []
+        reports = [r for r in reports if re.fullmatch(
+            r'(?:[\w.-]+_)?report\.tar\.gz', posixpath.basename(r), re.I)
+            and not any(part.startswith(('smoke', 'run_smoke', 'result_smoke'))
+                        for part in r.split('/'))]
         report = bool(reports)
         t['report'] = report
         t['reportList'] = reports[:6]
@@ -737,6 +736,8 @@ class LiveService:
 
         exit_code = rec.get('exitCode') if is_workspace else None
         has_exit = exit_code is not None
+        if is_workspace and has_exit:
+            running = False
         if running:
             if fatal:
                 t['status'] = 'failed'
@@ -776,20 +777,28 @@ class LiveService:
                 t['status'] = 'failed'
                 t['reasonCategory'] = 'exit_code'
                 t['reason'] = '计算进程退出码 %s（非零退出）' % exit_code
-            elif report and (not has_exit or exit_code == 0):
+            elif rec.get('metaStatus') == 'submit_failed':
+                t.update(status='unknown', reason='提交未确认，请核对节点进程和日志后再试')
+            elif isinstance(rec.get('spec'), dict):
+                # expected_outputs are recommendations. Shell commands may have no output.
+                if not has_exit:
+                    t.update(status='unknown', reason='进程未确认且缺少退出码，请检查日志')
+                else:
+                    t['status'] = 'completed'
+                    expected = rec['spec'].get('expected_outputs') or []
+                    if expected and not any(f.get('path') in expected for f in files):
+                        t['note'] = '命令退出码为 0，快照未见推荐产物，请核对结果'
+            elif report:
                 t['status'] = 'completed'
-            elif has_exit and exit_code == 0:
-                t['status'] = 'failed'
-                t['reasonCategory'] = 'missing_artifact'
-                t['reason'] = '进程退出码 0，但缺少预期产物/正常结束标志（未找到报告归档 *.tar.gz 或 status.log 无 Return）'
-            elif (log_finished or vasp_finished or returned) and not report:
-                t['status'] = 'failed'
-                t['reasonCategory'] = 'missing_artifact'
-                t['reason'] = '日志显示计算已结束，但缺少预期产物（未找到报告归档 *.tar.gz）'
+            elif returned or log_finished or vasp_finished or has_exit:
+                t.update(status='failed', reasonCategory='missing_artifact',
+                         reason='计算结束但缺少标准包的报告归档')
+            elif is_workspace and (not rec.get('pid') or not rec.get('processStartTime')
+                                   or (start_ts and now_remote - start_ts < 90)):
+                t.update(status='unknown', reason='缺少可靠的进程记录，请核对日志')
             else:
-                t['status'] = 'failed'
-                t['reasonCategory'] = 'vanished'
-                t['reason'] = '计算进程已消失且未发现正常结束标志（无报告产物、status.log 无 Return、日志无正常结束标记）'
+                t.update(status='failed', reasonCategory='vanished',
+                         reason='进程已消失且未发现正常结束标志')
 
         # ---- 已运行 / ETA ----
         full_start = parsers.find_full_start(status_log)
@@ -826,7 +835,7 @@ class LiveService:
         t['etaText'] = fmt_hms(eta) if eta is not None else '未知'
 
         # 异常记录（含最后 100 行日志）与恢复解除
-        self._finalize_anomaly(t, now)
+        self._finalize_anomaly(t, now, pb)
         return t
 
     def _rate(self, name, ts, done, elapsed):
@@ -929,7 +938,7 @@ class LiveService:
             return self._pkgs[1]
         d = ps_bridge.run_ps('packages', timeout=90)
         for p in d.get('pkgs') or []:
-            p['need'] = NEED.get(p.get('name'), DEFAULT_NEED)
+            p['need'] = plan(p.get('name')) or {'cpu': '?', 'gpu': '?'}
         self._pkgs = (now, d)
         return d
 
@@ -957,15 +966,17 @@ class LiveService:
         return {'code': d.get('code'), 'out': d.get('out') or ''}
 
     def sync(self):
-        pf = self.sync_preflight()
-        if pf.get('restricted'):
-            bad = pf['restricted']
-            msg = ('已阻止 GitHub 同步：本地结果归档中发现受限制文件（POTCAR/凭据/密钥等），不得自动同步至 GitHub。\n'
-                   + '\n'.join(' - %s :: %s' % (b['file'], b['restricted']) for b in bad[:10]))
-            return {'ok': False, 'code': -1, 'out': msg, 'restricted': bad}
-        d = ps_bridge.run_ps('sync', timeout=900)
+        try:
+            out = archive_git.batch(self._git_config())
+        except Exception as exc:
+            return {'ok': False, 'code': 1, 'out': str(exc)}
         self.invalidate_all()
-        return {'ok': d.get('code') == 0, 'code': d.get('code'), 'out': d.get('out') or ''}
+        return {'ok': True, 'code': 0, 'out': out}
+
+    @staticmethod
+    def _git_config():
+        path = profiles.runtime_env()['HF_ACTIVE_CONFIG']
+        return json.loads(Path(path).read_text(encoding='utf-8-sig'))
 
     def invalidate_all(self):
         self._tasks = (0.0, None)
@@ -985,7 +996,7 @@ class LiveService:
 
     def _task_for_files(self, name, task_uuid=None):
         t = self.task(name, task_uuid)
-        if not t or t.get('legacy') or not t.get('taskUuid') or t.get('ownerType') != 'mine':
+        if not t or t['name'] != name or t.get('legacy') or not t.get('taskUuid') or t.get('ownerType') != 'mine':
             raise ps_bridge.PsError('仅支持浏览当前个人工作空间内的任务目录')
         return t
 
@@ -1001,7 +1012,34 @@ class LiveService:
             pass
         return {'expected_outputs': [], 'files': {'restricted': []}}
 
-    def custom_precheck(self, draft_id, node):
+    @staticmethod
+    def _approval(check):
+        gpu = check.get('gpu_check') or {}
+        # validate_spec regenerates updatedAt on every read.
+        spec = dict(check.get('spec') or {})
+        spec.pop('updatedAt', None)
+        return (check.get('workspace'), spec, check.get('files'),
+                sorted(p['pid'] for p in gpu.get('processes', [])))
+
+    def _gpu_recheck(self, key, ent, chk, node, gpu_ack):
+        if ent[2][:3] != self._approval(chk)[:3]:
+            return {'ok': False, 'error': '工作空间或任务配置已改变，请重新检查'}
+        if not chk['need'].get('gpu'):
+            return {'ok': True, 'approved': []}
+        gc = self._gpu_check(node)
+        if not gc.get('ok'):
+            return {'ok': False, 'code': -2, 'gpu_check': gc,
+                    'error': '无法确认目标 GPU 是否空闲：' + (gc.get('error') or '检测失败')}
+        pids = sorted(p['pid'] for p in gc['processes'])
+        if gc.get('busy') and (not gpu_ack or pids != ent[2][3]):
+            with self._lock:
+                if self._tokens.get(key) == ent:
+                    self._tokens[key] = (ent[0], ent[1], (*ent[2][:3], pids))
+            return {'ok': False, 'code': -3, 'needs_gpu_ack': True, 'gpu_check': gc,
+                    'error': 'GPU 仍有计算进程，请核对后确认是否共享'}
+        return {'ok': True, 'approved': pids}
+
+    def custom_precheck(self, draft_id, node, issue_token=True):
         try:
             st = uploads.state(draft_id)
         except Exception as e:
@@ -1018,7 +1056,11 @@ class LiveService:
             return {'ok': False, 'error': '禁止在 admin 管理节点上运行计算'}
         if node not in allowed:
             return {'ok': False, 'error': '节点 %s 不在 allowedNodes 白名单中' % node}
+        if spec.get('workdir', '.') != '.':
+            return {'ok': False, 'error': '当前仅支持任务根目录，请在确认命令中显式切换子目录'}
         need = {'cpu': int(spec['resources'].get('cpu') or 0), 'gpu': int(spec['resources'].get('gpu') or 0)}
+        if need['gpu'] > 1:
+            return {'ok': False, 'error': '当前版本仅支持单卡任务'}
         nd = self.nodes(force=True)
         nobj = next((n for n in nd.get('nodes', []) if n['node'] == node), None)
         if not nobj:
@@ -1027,9 +1069,9 @@ class LiveService:
         ws = self._workspace()
         dup = False
         try:
-            dup = any(t['name'] == name and t['status'] == 'running' and t.get('ownerType') == 'mine' for t in self.tasks(force=True))
+            dup = any(t['name'] == name and t['status'] in ('running', 'stalled') and t.get('ownerType') == 'mine' for t in self.tasks(force=True))
         except Exception:
-            dup = False
+            return {'ok': False, 'error': '无法检查重复任务，请稍后重试'}
         checks = [
             {'name': '节点在线', 'ok': bool(nobj.get('online')), 'detail': '在线' if nobj.get('online') else '连接失败/无响应'},
             {'name': 'CPU 资源', 'ok': free_cpu >= need['cpu'], 'detail': '需 %d 核 / 估算空闲 %.1f 核' % (need['cpu'], free_cpu)},
@@ -1062,9 +1104,9 @@ class LiveService:
                'files': [f['path'] for f in st.get('files', [])],
                'scriptExecution': 'none-before-confirm',
                'warning': '用户确认前不会执行上传包内任何脚本（包括预检查脚本）。点击确认提交后才会在目标节点执行上方运行命令。'}
-        if res['can_submit']:
+        if issue_token and res['can_submit']:
             token = secrets.token_hex(8)
-            self._tokens[('custom', draft_id, node)] = (token, time.time() + 180)
+            self._tokens[('custom', draft_id, node)] = (token, time.time() + 180, self._approval(res))
             res['token'] = token
         return res
 
@@ -1077,7 +1119,7 @@ class LiveService:
         if time.time() > ent[1]:
             self._tokens.pop(('custom', draft_id, node), None)
             return {'ok': False, 'error': '确认令牌已过期（180 秒），请重新预检查'}
-        chk = self.custom_precheck(draft_id, node)
+        chk = self.custom_precheck(draft_id, node, issue_token=False)
         if not chk.get('ok'):
             return chk
         if not chk.get('can_submit'):
@@ -1086,21 +1128,23 @@ class LiveService:
         if str(run_command or '').strip() != str(spec.get('command') or '').strip():
             return {'ok': False, 'error': '确认的运行命令与 atomflow.json 不一致，请重新检查'}
         need = chk['need']
-        if need.get('gpu', 0) > 0:
-            gc = self._gpu_check(node)
-            if not gc.get('ok'):
-                return {'ok': False, 'code': -2, 'needs_gpu_ack': False, 'gpu_check': gc,
-                        'error': '无法确认目标 GPU 是否空闲，已取消提交：' + (gc.get('error') or '检测失败')}
-            if gc.get('busy') and not gpu_ack:
-                return {'ok': False, 'code': -3, 'needs_gpu_ack': True, 'gpu_check': gc,
-                        'error': '检测到目标 GPU 正在被其他任务使用，需要确认后才能提交'}
+        guard = self._gpu_recheck(('custom', draft_id, node), ent, chk, node, gpu_ack)
+        if not guard['ok']:
+            return guard
         ws = self._workspace()
         if not ws:
             return {'ok': False, 'error': '请先配置个人工作空间'}
+        with self._lock:
+            if not ws or ws['uuid'] != chk['workspace']['uuid'] or self._tokens.get(('custom', draft_id, node)) != ent:
+                return {'ok': False, 'error': '提交确认已使用或更新，请重新检查'}
+            del self._tokens[('custom', draft_id, node)]
         bundle = uploads.build_bundle(draft_id)
+        if self._approval(bundle)[1:3] != ent[2][1:3]:
+            return {'ok': False, 'error': '草稿已更新，请重新确认'}
         payload = {'localZipPath': bundle['zipPath'], 'name': spec['name'], 'node': node,
                    'workspace': {'uuid': ws.get('uuid'), 'identifier': ws.get('identifier'), 'nickname': ws.get('nickname'), 'remoteDir': ws.get('remoteDir')},
                    'cpuCores': need.get('cpu') or 0, 'gpuIds': [0] if need.get('gpu') else [],
+                   'approvedPids': guard['approved'],
                    'command': spec['command'], 'spec': spec}
         try:
             d = ps_bridge.run_ps('ws_submit_custom', timeout=360, extra_env={'HF_WS_PAYLOAD_B64': workspace._b64_json(payload)})
@@ -1124,7 +1168,7 @@ class LiveService:
             nm = str(e.get('name') or '')
             if nm.startswith('.atomflow') or nm == 'atomflow.json':
                 continue
-            relf = (rel + '/' + e.get('name')) if rel else e.get('name')
+            relf = rel if d.get('isFile') else posixpath.join(rel, e['name'])
             e = dict(e); e['path'] = relf
             if e.get('type') == 'file':
                 e.update(ts.result_recommendations(relf, exp, rules))
@@ -1180,14 +1224,7 @@ class LiveService:
                 'destDir': d['destDir'], 'files': d['files'], 'fileCount': len(d['files']),
                 'totalSize': d['totalSize'], 'mode': 'local'}
 
-    def _git_available(self):
-        try:
-            info = self.info().get('config') or {}
-            return bool(info.get('repo')) and bool(info.get('branch'))
-        except Exception:
-            return False
-
-    def github_preview(self, name, task_uuid=None, paths=None, rules=None):
+    def github_preview(self, name, task_uuid=None, paths=None, rules=None, issue=True):
         t = self._task_for_files(name, task_uuid)
         rels = [ts.safe_rel_path(x) for x in (paths or [])][:200]
         if not rels:
@@ -1197,15 +1234,24 @@ class LiveService:
         flat = self._expand_remote_files(t, rels)
         size_map = {f['path']: f.get('size') or 0 for f in flat}
         flt = ts.sync_filter([f['path'] for f in flat], extra)
+        excluded = (spec.get('files') or {}).get('sync_exclude') or []
+        for path in list(flt['included']):
+            if any(fnmatch.fnmatchcase(path, pat) for pat in excluded) or path.lower().endswith(
+                    ('.zip', '.tar', '.tgz', '.tar.gz', '.7z', '.rar')):
+                flt['included'].remove(path)
+                flt['excluded'].append({'path': path, 'reason': '排除规则或嵌套归档'})
         inc = [{'path': p, 'size': size_map.get(p, 0)} for p in flt['included']]
         exc = [{'path': e['path'], 'size': size_map.get(e['path'], 0), 'reason': e['reason']} for e in flt['excluded']]
         token = secrets.token_hex(8)
-        self._tokens[('ghpub', t['taskUuid'])] = (token, time.time() + 300)
+        dest = archive_git.destination(self._git_config())
+        if issue:
+            self._tokens[('ghpub', t['taskUuid'])] = (token, time.time() + 300, dest, inc)
         return {'ok': True, 'task': name, 'taskUuid': t['taskUuid'], 'paths': rels,
                 'included': inc, 'excluded': exc,
                 'includedCount': len(inc), 'excludedCount': len(exc),
                 'includedSize': sum(x['size'] for x in inc), 'excludedSize': sum(x['size'] for x in exc),
-                'gitAvailable': self._git_available(), 'token': token,
+                'gitAvailable': bool(all(dest) and shutil.which('git')),
+                'target': dest[0] + ' @ ' + dest[1], 'token': token,
                 'note': '本地下载与 GitHub 上传完全分离；POTCAR、凭据、密钥等受限制文件已自动排除，不会同步至 GitHub。'}
 
     def github_publish(self, name, task_uuid, paths, rules, token=None, confirm=False):
@@ -1217,46 +1263,40 @@ class LiveService:
         if time.time() > ent[1]:
             return {'ok': False, 'error': '发布确认令牌已过期，请重新预览'}
         t = self._task_for_files(name, task_uuid)
-        prev = self.github_preview(name, task_uuid, paths, rules)
-        if not prev['included']:
-            return {'ok': False, 'error': '所选文件中没有可上传的允许文件（受限制文件已全部排除）', 'excluded': prev['excluded']}
-        if not prev.get('gitAvailable'):
-            return {'ok': False, 'error': 'GitHub 为可选项：当前未配置仓库/分支或未安装 Git，可使用本地下载。', 'excluded': prev['excluded']}
-        ws = self._workspace()
-        stage_base = Path(workspace._root()) / 'sync_staging' / t['taskUuid'] / time.strftime('%Y%m%d_%H%M%S')
-        stage_base.mkdir(parents=True, exist_ok=True)
-        spec = self._spec_for_task(t)
-        extra = (spec.get('files') or {}).get('restricted') or []
-        files_flat = [{'path': x['path'], 'size': x['size']} for x in prev['included']]
-        extra_env_ws = {'HF_WS_PAYLOAD_B64': workspace._b64_json({'taskDir': t['dir'], 'ownerUuid': ws.get('uuid') if ws else '', 'files': [x['path'] for x in files_flat], 'destDir': str(stage_base)})}
-        d = ps_bridge.run_ps('ws_download', timeout=600, extra_env=extra_env_ws)
-        # 再次按规则过滤（防止下载内容中混入受限制文件）
-        tar_path = str(stage_base / 'report.tar.gz')
+        prev = self.github_preview(name, task_uuid, paths, rules, issue=False)
+        config = self._git_config()
+        if not prev['included'] or ent[2:] != (archive_git.destination(config), prev['included']):
+            return {'ok': False, 'error': '文件列表、大小或仓库已改变，请重新预览'}
+        if not prev['gitAvailable']:
+            return {'ok': False, 'error': '请先安装 Git 并配置仓库'}
+        with self._lock:
+            if self._tokens.get(('ghpub', task_uuid)) != ent:
+                return {'ok': False, 'error': '确认已失效，请重新预览'}
+            del self._tokens[('ghpub', task_uuid)]
+        extra = (self._spec_for_task(t).get('files') or {}).get('restricted') or []
+        dest = None
         try:
-            flt = ts.make_sanitized_report_tar(str(stage_base), tar_path, [x['path'] for x in files_flat], extra)
-        except Exception as e:
-            return {'ok': False, 'error': str(e)}
-        # 归档到本地结果目录并调用既有 sync（GitHub 完全可选）
-        root = self._local_result_root()
-        dest = _stamp_dir(root, name)
-        shutil.copy2(tar_path, str(dest / 'report.tar.gz'))
-        import hashlib
-        h = hashlib.sha256(open(tar_path, 'rb').read()).hexdigest()
-        meta = {'task_name': name, 'task_uuid': t['taskUuid'], 'node': t.get('node'), 'download_time': time.strftime('%Y-%m-%d %H:%M:%S'),
-                'report_sha256': h, 'report_size': os.path.getsize(tar_path), 'source': 'sftp-results-browser',
-                'included_files': flt['included'], 'excluded_files': [e['path'] for e in prev['excluded']]}
-        (dest / 'metadata.json').write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding='utf-8')
-        try:
-            sync_res = ps_bridge.run_ps('sync', timeout=900)
-            out = sync_res.get('out') or ''
-            ok_sync = sync_res.get('code') == 0
-            err = None if ok_sync else (sync_res.get('out') or 'sync 返回非零')
-        except Exception as e:
-            out = ''; ok_sync = False; err = str(e)
-        return {'ok': ok_sync, 'out': out, 'error': err, 'resultDir': str(dest),
-                'included': flt['included'], 'excluded': [e['path'] for e in prev['excluded']],
-                'reportSize': os.path.getsize(tar_path), 'task': name, 'taskUuid': t['taskUuid'],
-                'note': '已排除受限制文件；本地结果已保留'}
+            with tempfile.TemporaryDirectory() as tmp:
+                stage = Path(tmp) / 'files'
+                self._download_flat(t, prev['included'], stage)
+                paths = [x['path'] for x in prev['included']]
+                for item in prev['included']:
+                    if os.stat(ts.safe_join(stage, item['path'])).st_size != item['size']:
+                        raise ValueError('下载大小与预览不一致，请重新预览')
+                report = Path(tmp) / 'report.tar.gz'
+                flt = ts.make_sanitized_report_tar(str(stage), str(report), paths, extra)
+                if sorted(flt['included']) != sorted(paths):
+                    raise ValueError('归档内容与预览不符')
+                dest = _stamp_dir(self._local_result_root(), t['name'])
+                local = dest / 'report.tar.gz'
+                shutil.copy2(report, local)
+            out = archive_git.publish(config, [local])
+        except Exception as exc:
+            return {'ok': False, 'error': str(exc), 'out': str(dest or '')}
+        self.invalidate_all()
+        return {'ok': True, 'out': out, 'resultDir': str(dest), 'included': paths,
+                'excluded': [x['path'] for x in prev['excluded']], 'reportSize': local.stat().st_size,
+                'task': t['name'], 'taskUuid': task_uuid}
 
     def sync_preflight(self):
         root = ''
@@ -1298,7 +1338,9 @@ class LiveService:
         names = [p.get('name') for p in (pkgs.get('pkgs') or [])]
         if package not in names:
             return {'ok': False, 'error': 'GitHub scripts/ 下没有该计算包: %s' % package}
-        need = NEED.get(package, DEFAULT_NEED)
+        need = plan(package)
+        if not need:
+            return {'ok': False, 'error': '未知计算包，请用自定义任务导入 ZIP，确认命令和 CPU/GPU 需求后再提交'}
         nd = self.nodes(force=True)
         nobj = None
         for n in nd.get('nodes', []):
@@ -1310,10 +1352,10 @@ class LiveService:
         ws = self._workspace()
         dup = False
         try:
-            dup = any(t['name'] == package and t['status'] == 'running'
+            dup = any(t['name'] == package and t['status'] in ('running', 'stalled')
                       and t.get('ownerType') == 'mine' for t in self.tasks(force=True))
         except Exception:
-            dup = False
+            return {'ok': False, 'error': '无法检查重复任务，请稍后重试'}
         checks = [
             {'name': '节点在线', 'ok': bool(nobj.get('online')),
              'detail': '在线' if nobj.get('online') else '连接失败/无响应'},
@@ -1356,7 +1398,7 @@ class LiveService:
         if not res.get('ok'):
             return res
         token = secrets.token_hex(8)
-        self._tokens[(package, node)] = (token, time.time() + 180)
+        self._tokens[(package, node)] = (token, time.time() + 180, self._approval(res))
         res['token'] = token
         return res
 
@@ -1375,27 +1417,25 @@ class LiveService:
         if not chk.get('can_submit'):
             return {'ok': False, 'error': '资源检查未通过，拒绝提交', 'checks': chk.get('checks')}
         need = chk.get('need') or {}
-        if need.get('gpu', 0) > 0:
-            # 正式启动前再次检查目标 GPU（避免检查期间被其他人/任务占用）
-            gc = self._gpu_check(node)
-            if not gc.get('ok'):
-                return {'ok': False, 'code': -2, 'needs_gpu_ack': False, 'gpu_check': gc,
-                        'error': '无法确认目标 GPU 是否空闲，已取消提交：' + (gc.get('error') or '检测失败')}
-            if gc.get('busy') and not gpu_ack:
-                return {'ok': False, 'code': -3, 'needs_gpu_ack': True, 'gpu_check': gc,
-                        'error': '检测到目标 GPU 正在被其他任务使用，需要确认后才能提交'}
+        guard = self._gpu_recheck((package, node), ent, chk, node, gpu_ack)
+        if not guard['ok']:
+            return guard
         ws = self._workspace()
         if not ws:
             return {'ok': False, 'error': '请先完成个人工作空间配置，再提交任务'}
-        self._tokens.pop((package, node), None)
+        with self._lock:
+            if not ws or ws['uuid'] != chk['workspace']['uuid'] or self._tokens.get((package, node)) != ent:
+                return {'ok': False, 'error': '提交确认已使用或更新，请重新检查'}
+            del self._tokens[(package, node)]
         payload = {
             'name': package, 'node': node,
             'workspace': {'uuid': ws.get('uuid'), 'identifier': ws.get('identifier'),
                           'nickname': ws.get('nickname'), 'remoteDir': ws.get('remoteDir')},
             'cpuCores': need.get('cpu') or 0,
             'gpuIds': [0] if need.get('gpu') else [],
-            'startArg': START_ARGS.get(package, 'full'),
-            'preArg': START_PRE.get(package, 'inspect'),
+            'approvedPids': guard['approved'],
+            'startArg': need['arg'],
+            'preArg': '',
         }
         env = {'HF_WS_PAYLOAD_B64': workspace._b64_json(payload)}
         try:

@@ -557,7 +557,7 @@ def parse_gpu_check(raw):
         if s.startswith('NVFAIL='):
             nvfail = s[7:].strip(); continue
         if s.startswith('APPFAIL='):
-            appfail = s[8:].strip(); continue
+            appfail = s[8:].strip() or '查询失败'; continue
         if s.startswith('GPU='):
             p = [x.strip() for x in s[4:].split(',')]
             if len(p) >= 5:
@@ -570,11 +570,11 @@ def parse_gpu_check(raw):
             continue
         if s.startswith('APP='):
             p = [x.strip() for x in s[4:].split(',')]
-            if len(p) >= 3:
-                try:
-                    apps.append({'pid': int(p[0]), 'name': ','.join(p[1:-1]), 'mem': int(float(p[-1]))})
-                except ValueError:
-                    pass
+            if len(p) < 3 or not p[0].isdigit():
+                appfail = '无法解析 GPU 计算进程'
+            else:
+                apps.append({'pid': int(p[0]), 'name': ','.join(p[1:-1]),
+                             'mem': int(p[-1]) if p[-1].isdigit() else None})
             continue
         if s.startswith('PROC='):
             t = s[5:].strip().split(None, 3)

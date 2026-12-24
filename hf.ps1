@@ -210,12 +210,12 @@ function Invoke-GitFetch {
     & git -C $Cfg.repoDir fetch origin $spec 2>$null | Out-Null
     if ($LASTEXITCODE -eq 0) { return $true }
     $sha = (& git -C $Cfg.repoDir rev-parse ('origin/' + $Cfg.branch) 2>$null | Out-String).Trim()
-    $dt = (& git -C $Cfg.repoDir log -1 --format=%ci ('origin/' + $Cfg.branch) 2>$null | Out-String).Trim()
+    $dt = (& git -C $Cfg.repoDir log -1 '--format=%ci' ('origin/' + $Cfg.branch) 2>$null | Out-String).Trim()
     Write-Log ('GitHub 更新失败：使用本地缓存 origin/' + $Cfg.branch + ' 提交 ' + $sha + ' (' + $dt + ')')
     return $false
 }
 function Get-RepoZips {
-    $out = & git -C $Cfg.repoDir -c core.quotepath=false ls-tree -r -l ('origin/' + $Cfg.branch) -- scripts 2>$null
+    $out = & git -C $Cfg.repoDir -c core.quotepath=false ls-tree -r -l ('origin/' + $Cfg.branch) '--' scripts 2>$null
     $list = @()
     foreach ($line in $out) {
         if ($line -notmatch '\.zip$') { continue }
@@ -275,16 +275,8 @@ function Do-Send([string]$n) {
     if ($r3.Out -notmatch 'UNZIP_OK') { Write-Log ('解压失败：' + $r3.Out.Trim()); return 1 }
     $inner = $rdir; if ($v.Tops.Count -ge 1) { $inner = $rdir + '/' + $v.Tops[0] }
     Write-Log ('超算目录：' + $rdir)
-    $hints = @{
-        'task_cpu_a' = 'bash start.sh inspect    ; 确认后 bash start.sh scan'
-        'task_cpu_b'      = 'bash start.sh inspect    ; 确认后 bash start.sh task_cpu_b'
-        'task_gpu_d'      = 'bash start.sh smoke      ; 确认后 bash start.sh full'
-        'task_vasp_c'     = 'bash start.sh inspect    ; 确认后 bash start.sh check92'
-        'task_check'   = 'bash start.sh smoke      ; 正式 bash start.sh full'
-        'task_gpu_e'      = 'bash start.sh smoke      ; 正式 bash start.sh full'
-        'task_gpu_f'     = 'bash start.sh smoke      ; 正式 bash start.sh full'
-    }
-    $hint = $hints[$n]; if (-not $hint) { $hint = 'bash start.sh inspect（以该目录 README 为准）' }
+    $plan = Get-StartPlan $n
+    $hint = if ($plan) { '请用 AtomFlow 或 hf.cmd start 检查资源并确认提交' } else { '请用自定义任务导入并确认资源与命令' }
     Write-Host ''; Write-Host '--- 复制以下命令执行（脚本不会自动执行）---'
     Write-Host ('cd "' + $inner + '"'); Write-Host $hint; Write-Host '----------------------------------------------'
     return 0
@@ -356,7 +348,7 @@ find "$BASE/$RUNS/$NAME" "$BASE/$NAME" "$BASE/$NAME"* -maxdepth 5 -type f -name 
     if (-not (Get-FileFromServer $rp $dst)) { return 1 }
     if ((Get-Item $dst).Length -ne $rs) { Write-Log '大小不一致'; return 1 }
     Write-Log ('已下载：' + $dst + '  SHA256 ' + (Get-FileHash -Algorithm SHA256 $dst).Hash)
-    if (-not $LocalOnly) { [void](Archive-Result $n $dstDir) }
+    Write-Log '仅下载到本地。需要批量推送请显式使用 sync。'
     return 0
 }
 
@@ -474,8 +466,8 @@ rm -rf "$T"
         }
     }
     if ($app) {
-        $need = @{ task_cpu_a = @{ cpu = 20; gpu = 0 }; task_cpu_b = @{ cpu = 20; gpu = 0 }; task_vasp_c = @{ cpu = 20; gpu = 0 }; task_vasp_a = @{ cpu = 20; gpu = 0 }; task_gpu_d = @{ cpu = 1; gpu = 1 }; task_check = @{ cpu = 1; gpu = 1 }; task_gpu_e = @{ cpu = 1; gpu = 1 }; task_gpu_f = @{ cpu = 1; gpu = 1 } }
-        $nd = @{ cpu = 20; gpu = 0 }; if ($need.ContainsKey($app)) { $nd = $need[$app] }
+        $nd = Get-StartPlan $app
+        if (-not $nd) { Write-Log '请使用自定义任务选择资源'; return 1 }
         Write-Host ''
         Write-Host '=============== 提交建议 ==================='
         Write-Host ''
@@ -499,17 +491,12 @@ rm -rf "$T"
 
 $TaskFile = Join-Path $ScriptDir 'tasks.json'
 function Get-StartPlan([string]$n) {
-    $map = @{
-        'task_cpu_a' = @{ pre = 'inspect'; prod = 'scan' }
-        'task_cpu_b'      = @{ pre = 'inspect'; prod = 'task_cpu_b' }
-        'task_gpu_d'      = @{ pre = 'smoke';   prod = 'full' }
-        'task_vasp_c'     = @{ pre = 'inspect'; prod = 'check92' }
-        'task_check'   = @{ pre = 'smoke';   prod = 'full' }
-        'task_gpu_e'      = @{ pre = 'smoke';   prod = 'full' }
-        'task_gpu_f'     = @{ pre = 'smoke';   prod = 'full' }
+    $cpu = @{ pressure92='scan'; VASP20='check92'; RAnew='RAnew'; conv92='full'; cut92='full' }
+    if ($cpu.ContainsKey($n)) { return @{ cpu=20; gpu=0; prod=$cpu[$n] } }
+    if ($n -match '^(RA873|RA1500|SAnew|pair300|[RS]Azero[123])$') {
+        return @{ cpu=1; gpu=1; prod='full' }
     }
-    if ($map.ContainsKey($n)) { return $map[$n] }
-    return @{ pre = 'inspect'; prod = 'full' }
+    return $null
 }
 function Get-Tasks {
     if (-not (Test-Path $TaskFile)) { return @() }
@@ -557,24 +544,35 @@ function Do-Start([string]$n, [string]$node) {
     if (-not $n -or -not $node) { Write-Log '用法: hf.cmd start <包名> <节点>'; return 1 }
     if ($node -eq 'admin' -or $node -eq [string]$Srv.host) { Write-Log '严禁在 admin 管理节点运行计算'; return 1 }
     if (@($Cfg.allowedNodes) -notcontains $node) { Write-Log ('节点 ' + $node + ' 不在 allowedNodes 中，拒绝'); return 1 }
+    $plan = Get-StartPlan $n
+    if (-not $plan) { Write-Log '请使用桌面版的标准包或自定义任务向导'; return 1 }
     $dir = Get-RemoteRunDir $n
     if (-not $dir) { Write-Log ('找不到 ' + $n + ' 的已上传目录'); return 1 }
     Write-Log ('任务目录: ' + $dir)
-    $plan = Get-StartPlan $n
     $chk = 'hostname; echo CPUs=$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc); free -h | sed -n 2p; uptime; ps -eo pid,etimes,pcpu,pmem,args | grep -E "vasp_|gpumd" | grep -v grep | head -10'
     $r = Run-OnNode $node $chk
     Write-Host $r.Out
     if ($r.Out -match [regex]::Escape($dir)) { Write-Log '该目录已有进程在运行，拒绝重复提交'; return 1 }
     if ($r.Out -match 'vasp_|gpumd') { Write-Log '提示：节点上已有其它计算进程，请自行确认资源' }
-    Write-Log ('预检查: bash start.sh ' + $plan.pre)
-    $r2 = Run-OnNode $node ("cd '" + $dir + "' && bash start.sh " + $plan.pre)
-    Write-Host $r2.Out
+    if ($r.Code -ne 0) { Write-Log '节点检查失败'; return 1 }
     $ans = Read-Host ('确认在 ' + $node + ' 启动 ' + $n + ' (bash start.sh ' + $plan.prod + ') ? 输入 y 继续')
     if ($ans -ne 'y') { Write-Log '已取消'; return 0 }
-    $r3 = Run-OnNode $node ("cd '" + $dir + "' && bash start.sh " + $plan.prod)
+    if ($plan.gpu) {
+        $g = Run-OnNode $node 'nvidia-smi --query-compute-apps=pid --format=csv,noheader,nounits'
+        if ($g.Code -ne 0) { Write-Log '无法确认 GPU 状态'; return 1 }
+        if ($g.Out.Trim()) {
+            Write-Host $g.Out
+            if ((Read-Host 'GPU 可能占用，输入 y 确认共享显卡') -ne 'y') { return 0 }
+        }
+    }
+    $escapedDir = $dir.Replace("'", "'\''")
+    $r3 = Run-OnNode $node ("cd '" + $escapedDir + "' && bash start.sh " + $plan.prod)
     Write-Host $r3.Out
-    $pidv = ''
-    if ($r3.Out -match 'PID\s+(\d+)') { $pidv = $Matches[1] }
+    if ($r3.Code -ne 0 -or $r3.Out -notmatch '(?m)^(?:Started )?PID[=\s]+(\d+)\b') {
+        Write-Log '启动未确认，请先检查进程和日志，勿重复提交'
+        return 1
+    }
+    $pidv = $Matches[1]
     Add-Task ([pscustomobject]@{ name = $n; node = $node; dir = $dir; time = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); pid = $pidv })
     Write-Log ('已记录任务: ' + $n + ' @ ' + $node + ' PID=' + $pidv)
     return 0
@@ -591,101 +589,14 @@ function Do-Tail([string]$n) {
 }
 
 
-$script:WtDir = Join-Path $env:USERPROFILE '.hf_assistant\wt_archive'
-function Ensure-Worktree {
-    $wt = $script:WtDir
-    $ref = 'origin/' + $Cfg.branch
-    if (-not (Test-Path (Join-Path $wt '.git'))) {
-        New-Item -ItemType Directory -Path (Split-Path $wt) -Force | Out-Null
-        & git -C $Cfg.repoDir worktree add --detach $wt $ref 2>$null | Out-Null
-    }
-    if (Test-Path (Join-Path $wt '.git')) {
-        & git -C $wt fetch origin ($Cfg.branch) 2>$null | Out-Null
-        & git -C $wt reset --hard $ref 2>$null | Out-Null
-        return $wt
-    }
-    return $null
-}
-function Archive-Result([string]$name, [string]$localDir) {
-    $rep = @(Get-ChildItem -Path $localDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*.tar.gz' }) | Select-Object -First 1
-    if (-not $rep) { Write-Log '没有可归档的报告文件'; return $false }
-    $sha = (Get-FileHash -Algorithm SHA256 $rep.FullName).Hash
-    $size = $rep.Length
-    $wt = Ensure-Worktree
-    if (-not $wt) { Write-Log '无法准备归档 worktree'; return $false }
-    $baseDir = Join-Path $wt '计算结果'
-    $found = $null
-    if (Test-Path $baseDir) {
-        # 不用中文 pathspec（PS 5.1 传参到 git 会按 ANSI 编码）；改为整树列表 + 正则匹配后缀
-        $treeTxt = (& git -C $wt -c core.quotepath=false ls-tree -r --name-only HEAD 2>$null | Out-String)
-        $treeLines = @($treeTxt -split "`r?`n")
-        foreach ($m in @(Get-ChildItem -Path $baseDir -Recurse -Filter 'metadata.json' -ErrorAction SilentlyContinue)) {
-            $txt = Get-Content -Raw -Encoding UTF8 $m.FullName
-            if ($txt -notmatch [regex]::Escape($sha)) { continue }
-            $mdir = Split-Path -Parent $m.FullName
-            $leaf = Split-Path -Leaf $mdir
-            $pat = '/' + [regex]::Escape($name) + '/' + [regex]::Escape($leaf) + '/[^/]+\.tar\.gz$'
-            $hasTar = @($treeLines | Where-Object { $_ -match $pat }).Count -gt 0
-            $claims = ($txt -match '"report_archived"\s*:\s*true')
-            if ($hasTar -or (-not $claims)) { $found = $m.FullName; break }
-            Write-Log ('同 SHA256 的 metadata 缺少报告文件，重新补档: ' + $mdir)
-        }
-    }
-    if ($found) { Write-Log ('相同 SHA256 报告已归档，跳过: ' + $found); return $true }
-    $raw = Split-Path -Leaf $localDir
-    $stamp2 = $raw
-    if ($raw -match '^(\d{4})(\d{2})(\d{2})_(\d{6})(.*)$') { $stamp2 = $Matches[1] + '-' + $Matches[2] + '-' + $Matches[3] + '_' + $Matches[4] + $Matches[5] }
-    $dst = Join-Path $baseDir (Join-Path $name $stamp2)
-    New-Item -ItemType Directory -Path $dst -Force | Out-Null
-    $limit = 5MB
-    $archived = $false
-    $rel = '计算结果/' + $name + '/' + $stamp2
-    if ($size -le $limit) {
-        Copy-Item $rep.FullName (Join-Path $dst $rep.Name) -Force
-        $relTar = $rel + '/' + $rep.Name
-        # 仓库 .gitignore 忽略 *.tar.gz，小报告需要 -f 强制入库（>5MB 的不入库）
-        & git -C $wt add -f -- $relTar 2>$null | Out-Null
-        [void](& git -C $wt ls-files --error-unmatch -- $relTar 2>$null | Out-String)
-        if ($LASTEXITCODE -eq 0) { $archived = $true } else { Write-Log ('警告：报告未能加入暂存区: ' + $relTar) }
-    }
-    $task = @(Get-Tasks | Where-Object { $_.name -eq $name }) | Select-Object -Last 1
-    $baseCommit = (& git -C $wt rev-parse HEAD 2>$null | Out-String).Trim()
-    $meta = [ordered]@{
-        task_name       = $name
-        node            = $(if ($task) { $task.node } else { $null })
-        submit_time     = $(if ($task) { $task.time } else { $null })
-        download_time   = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
-        run_dir         = $(if ($task) { $task.dir } else { $null })
-        package_commit  = $(if ($baseCommit) { $baseCommit } else { $null })
-        report_sha256   = $sha
-        report_size     = $size
-        status          = $null
-        report_archived = $archived
-    }
-    $json = $meta | ConvertTo-Json -Depth 4
-    [System.IO.File]::WriteAllText((Join-Path $dst 'metadata.json'), ($json + "`n"), $Utf8NoBom)
-    if (-not $archived) { Write-Log ('报告 ' + $size + ' B 超过 5MB 或未入暂存区，仅归档 metadata.json') }
-    & git -C $wt add -- ($rel + '/metadata.json') 2>$null | Out-Null
-    $co = (& git -C $wt commit -m ('归档计算结果: ' + $name + ' ' + $stamp2) 2>&1 | Out-String)
-    if ($LASTEXITCODE -ne 0) {
-        if ($co -match 'nothing to commit|nothing added') { Write-Log ('无新变更可提交: ' + $rel); return $true }
-        Write-Log ('提交失败: ' + $co.Trim()); return $false
-    }
-    $po = & git -C $wt push origin ('HEAD:' + $Cfg.branch) 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) { Write-Log ('推送失败（本地结果保留，可稍后 .\hf.cmd sync）: ' + $po.Trim()); return $false }
-    $rv = (& git -C $wt rev-parse HEAD 2>$null | Out-String).Trim()
-    Write-Log ('已归档并推送: ' + $rel + '  commit=' + $rv)
-    return $true
-}
 function Do-Sync {
-    $root = $Cfg.resultDir
-    if (-not (Test-Path $root)) { Write-Log '没有 计算结果 目录'; return 1 }
-    foreach ($d in @(Get-ChildItem -Path $root -Directory -ErrorAction SilentlyContinue)) {
-        foreach ($s in @(Get-ChildItem -Path $d.FullName -Directory -ErrorAction SilentlyContinue)) {
-            if (Test-Path (Join-Path $s.FullName '*.tar.gz')) { [void](Archive-Result $d.Name $s.FullName) }
-        }
+    $helper = Join-Path $ScriptDir 'webui/backend/archive_git.py'
+    if (-not (Get-Command python -ErrorAction SilentlyContinue) -or -not (Test-Path $helper)) {
+        Write-Log '命令行批量同步需要 Python 3，请改用 AtomFlow 桌面版同步'
+        return 1
     }
-    return 0
+    & python $helper $ConfigPath | Out-Host
+    return $LASTEXITCODE
 }
 
 function Show-Menu {

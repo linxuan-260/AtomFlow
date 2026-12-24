@@ -409,7 +409,8 @@ def _safe_task_dir(personal_dir, task_dir, owner_uuid):
     if not os.path.isfile(mpath) or os.path.islink(mpath):
         raise WsError('缺少任务元数据 .atomflow-task.json')
     try:
-        meta = json.load(io.open(mpath, 'r', encoding='utf-8'))
+        with io.open(mpath, 'r', encoding='utf-8') as f:
+            meta = json.load(f)
     except Exception as e:
         raise WsError('任务元数据解析失败: %s' % e)
     if str(meta.get('ownerUuid') or '') != str(owner_uuid):
@@ -428,8 +429,15 @@ def extract_package(personal_dir, owner_uuid, task_dir):
     except Exception as e:
         raise WsError('计算包压缩文件无效: %s' % e)
     try:
+        # Only strip the known outer directory for legacy packages.
+        prefix = ''
+        if not meta.get('spec'):
+            names = [z.filename for z in zf.infolist() if not z.is_dir()]
+            outer = meta['taskName'] + '/'
+            if names and all(n.startswith(outer) for n in names):
+                prefix = outer
         for zi in zf.infolist():
-            nm = zi.filename.replace('\\', '/')
+            nm = zi.filename[len(prefix):].replace('\\', '/')
             if zi.is_dir():
                 continue
             if nm.startswith('/') or re.match(r'^[A-Za-z]:', nm) or any(p == '..' for p in nm.split('/')):
@@ -511,7 +519,8 @@ def list_tasks(personal_dir, owner_uuid=None):
         if not _is_under(real_td, os.path.realpath(mpath), strict=True):
             continue
         try:
-            meta = json.load(io.open(mpath, 'r', encoding='utf-8'))
+            with io.open(mpath, 'r', encoding='utf-8') as f:
+                meta = json.load(f)
         except Exception:
             continue
         if not isinstance(meta, dict) or meta.get('schema') != SCHEMA_TASK:
@@ -522,7 +531,8 @@ def list_tasks(personal_dir, owner_uuid=None):
         ex_path = os.path.join(real_td, '.atomflow-exit')
         if os.path.isfile(ex_path) and not os.path.islink(ex_path) and _is_under(real_td, os.path.realpath(ex_path), strict=True):
             try:
-                txt = io.open(ex_path, 'r', encoding='utf-8', errors='replace').read().strip().split()
+                with io.open(ex_path, 'r', encoding='utf-8', errors='replace') as f:
+                    txt = f.read().strip().split()
                 if txt and re.match(r'^-?\d+$', txt[0]):
                     exit_code = int(txt[0])
             except Exception:

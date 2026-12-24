@@ -46,6 +46,8 @@ def collect_files(D, maxdepth=3):
             dirs[:] = []
         for x in fs:
             p = os.path.join(root, x)
+            if os.path.islink(p):
+                continue
             try:
                 st = os.stat(p)
             except Exception:
@@ -104,7 +106,7 @@ if mode == 'probe':
         except Exception:
             pass
     res["reports"] = [x["path"] for x in files if x["path"].lower().endswith(".tar.gz")][:12]
-    f = latest(files, 'log', 3)
+    f = latest(files, 'atomflow_run.log', 0) or latest(files, 'log', 3)
     if f:
         p = os.path.join(D, f["path"])
         res["log_path"] = f["path"]
@@ -189,7 +191,7 @@ elif mode == 'series':
             res["text"] = None
 
 elif mode == 'log':
-    f = latest(files, 'log', 3) or latest(files, 'vasp.log', 3)
+    f = latest(files, 'atomflow_run.log', 0) or latest(files, 'log', 3) or latest(files, 'vasp.log', 3)
     if f:
         p = os.path.join(D, f["path"])
         res["path"] = f["path"]
