@@ -190,6 +190,16 @@ try {
         }
         return $list
     }
+    function Send-FileToServer([string]$local, [string]$remote) {
+        if (-not (Test-Path -LiteralPath $local -PathType Leaf)) { throw '本地上传包不存在' }
+        $auth = Get-SftpAuth
+        if ($auth.jump) {
+            $ok = [HfSsh]::UploadJump([string]$Srv.host, [int]$Srv.port, [string]$Srv.user, $auth.pwd, $auth.fp, $JumpHost, $JumpPort, $JumpUser, $auth.jpwd, $auth.jfp, $local, $remote)
+        } else {
+            $ok = [HfSsh]::Upload([string]$Srv.host, [int]$Srv.port, [string]$Srv.user, $auth.pwd, $auth.fp, $local, $remote)
+        }
+        if (-not $ok) { throw 'SFTP 计算包上传失败，请核对主机指纹、连接及目录写入权限' }
+    }
     function Save-SftpFile([string]$remote, [string]$local, $auth) {
         $dir = Split-Path -Parent $local
         if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
@@ -741,7 +751,7 @@ echo '[incoming]'; ls -1t '{{BASE}}/{{INC}}' 2>/dev/null | head -30
                 if (-not $pr -or -not $pr.ok) { throw ('创建任务目录失败: ' + $(if ($pr) { [string]$pr.error } else { '无输出' })) }
                 $remoteTaskDir = [string]$pr.taskDir
                 $rzip = $remoteTaskDir + '/.atomflow_pkg.zip'
-                if (-not (Send-FileToServer $localZip $rzip)) { throw '计算包上传失败' }
+                Send-FileToServer $localZip $rzip
                 $ep = @{ mode = 'extract_package'; personalDir = $personalDir; ownerUuid = $ownerUuid; taskDir = $remoteTaskDir }
                 $er = Parse-WsBlock ([string](Invoke-RemoteWs 'extract_package' ($ep | ConvertTo-Json -Compress -Depth 6)).Out)
                 if (-not $er -or -not $er.ok) { throw ('解压计算包失败: ' + $(if ($er) { [string]$er.error } else { '无输出' })) }
@@ -844,8 +854,8 @@ echo '[incoming]'; ls -1t '{{BASE}}/{{INC}}' 2>/dev/null | head -30
                 if (-not $pr -or -not $pr.ok) { throw ('创建任务目录失败: ' + $(if ($pr) { [string]$pr.error } else { '无输出' })) }
                 $remoteTaskDir = [string]$pr.taskDir
                 $rzip = $remoteTaskDir + '/.atomflow_pkg.zip'
-                if (-not (Send-FileToServer $tmpZip $rzip)) { throw '计算包上传失败' }
-                try { Remove-Item -Force $tmpZip -ErrorAction SilentlyContinue } catch { }
+                try { Send-FileToServer $tmpZip $rzip }
+                finally { Remove-Item -LiteralPath $tmpZip -Force -ErrorAction SilentlyContinue }
                 $ep = @{ mode = 'extract_package'; personalDir = $personalDir; ownerUuid = $ownerUuid; taskDir = $remoteTaskDir }
                 $er = Parse-WsBlock ([string](Invoke-RemoteWs 'extract_package' ($ep | ConvertTo-Json -Compress -Depth 6)).Out)
                 if (-not $er -or -not $er.ok) { throw ('解压计算包失败: ' + $(if ($er) { [string]$er.error } else { '无输出' })) }

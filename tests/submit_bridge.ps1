@@ -1,0 +1,84 @@
+# Exercise the actual submit branches without loading profiles or contacting a server.
+$ErrorActionPreference = 'Stop'
+$ScriptDir = Join-Path $PSScriptRoot '../webui/backend/ps'
+$Utf8NoBom = [Text.UTF8Encoding]::new($false)
+$tokens = $errors = $null
+$tree = [System.Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path $ScriptDir 'hf_web.ps1'), [ref]$tokens, [ref]$errors)
+if ($errors) { throw ($errors -join "`n") }
+$names = 'Send-FileToServer','Get-SftpAuth','Assert-NodeName','Quote-Bash','Add-GpuGuard'
+foreach ($name in $names) {
+    $fn = $tree.Find({param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $name}, $true)
+    if (!$fn) { throw "Missing bridge helper $name" }
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+
+Add-Type @'
+public static class HfSsh {
+    public static bool succeed;
+    public static string call;
+    public static bool Upload(string h,int p,string u,string pw,string fp,string src,string dst) {
+        call = fp + "|" + src + "|" + dst;
+        return succeed;
+    }
+    public static bool UploadJump(string h,int p,string u,string pw,string fp,string jh,int jp,string ju,string jpw,string jfp,string src,string dst) {
+        call = fp + "+" + jfp + "|" + src + "|" + dst;
+        return succeed;
+    }
+}
+'@
+$Srv = @{host='example.invalid'; port=22; user='tester'}
+$Nodes = @('compute')
+$JumpHost = 'jump.invalid'; $JumpPort = 22; $JumpUser = 'tester'
+function Get-AuthPassword { 'dummy' }
+function Get-JumpPassword { 'dummy' }
+function Get-TrustedFp { if ($trusted) { 'target' } }
+function Get-JumpTrustedFp { 'jump' }
+function Get-WsPayload {
+    @{name='sample'; node='compute'; workspace=@{remoteDir='/workspace'; uuid='abc'}
+      gpuIds=@(); command='bash run.sh'; spec=@{program='custom'}; localZipPath=$fixture}
+}
+function Invoke-WsGitFetch { $true }
+function Resolve-WsPackageZip { @{Path='sample.zip'} }
+function Export-WsGitBlob($src,$dest) {
+    $script:source = $dest
+    Copy-Item -LiteralPath $fixture -Destination $dest
+    return 0
+}
+function Test-WsZip { $true }
+function Invoke-RemoteWs($mode,$json) {
+    $events.Add($mode)
+    @{Out='{"ok":true,"taskDir":"/task"}'}
+}
+function Parse-WsBlock($text) { $text | ConvertFrom-Json }
+function Invoke-NodeBash($node,$body) {
+    $events.Add('node')
+    @{Code=0; Out="PID=123`n"}
+}
+function Emit($obj) { $script:result = $obj }
+
+$fixture = Join-Path $PSScriptRoot '../examples/self-check/AFcheckOK.zip'
+$clauses = $tree.FindAll({param($a) $a -is [System.Management.Automation.Language.SwitchStatementAst]}, $true).Clauses
+foreach ($action in 'ws_submit_custom','ws_submit') {
+    $branch = $clauses | Where-Object { $_.Item1.Value -eq $action }
+    if (!$branch) { throw "Missing $action" }
+    $submit = [scriptblock]::Create($branch.Item2.Extent.Text.Substring(1, $branch.Item2.Extent.Text.Length - 2))
+    foreach ($JumpEnabled in $false,$true) {
+        foreach ($case in 'success','rejected','untrusted') {
+            $source = $fixture
+            $events = [Collections.Generic.List[string]]::new()
+            $result = $null
+            $trusted = $case -ne 'untrusted'
+            [HfSsh]::succeed = $case -eq 'success'
+            [HfSsh]::call = ''
+            & $submit
+            $fp = if ($JumpEnabled) { 'target+jump' } else { 'target' }
+            $expected = if ($trusted) { "$fp|$source|/task/.atomflow_pkg.zip" } else { '' }
+            if ([HfSsh]::call -ne $expected) { throw "$action $case wrong upload: $([HfSsh]::call) $($result.error)" }
+            $sequence = if ($case -eq 'success') { 'prepare_submit,extract_package,node,node,finalize_submit' } else { 'prepare_submit,finalize_submit' }
+            if (!$result -or $result.ok -ne [HfSsh]::succeed -or ($events -join ',') -ne $sequence) {
+                throw "$action $case unexpected events $events $($result.error)"
+            }
+        }
+    }
+}

@@ -49,6 +49,13 @@ class Beta(unittest.TestCase):
         self.assertEqual(t['anomaly']['logTail'], ['test failure'])
         self.s.task_log.assert_not_called()
 
+    def test_submit_bridge(self):
+        shell = shutil.which("powershell") or shutil.which("pwsh")
+        if not shell:
+            self.skipTest("PowerShell unavailable")
+        subprocess.run([shell, "-NoProfile", "-NonInteractive", "-File",
+                        str(ROOT / "tests/submit_bridge.ps1")], check=True, timeout=30)
+
     def test_worker(self):
         tpl = (BACK / 'ps/worker.sh').read_text(encoding='utf-8-sig')
         for code in (0, 9):
