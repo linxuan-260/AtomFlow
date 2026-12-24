@@ -29,9 +29,10 @@ New-Item -ItemType Directory -Path $stage -Force | Out-Null
 
 Write-Host '[2/5] 组装独立运行目录（PyInstaller + 配置脚本 + SSH 组件）...'
 Copy-Item -Recurse -Force (Join-Path $built '*') $stage
-foreach ($f in @('hf.ps1', 'hf.cmd', '_hfssh.cs', 'config.example.json', 'VERSION')) {
+foreach ($f in @('hf.ps1', 'hf.cmd', '_hfssh.cs', 'config.example.json', 'VERSION', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
     Copy-Item -Force (Join-Path $root $f) (Join-Path $stage $f)
 }
+Copy-Item -Recurse -Force (Join-Path $root 'licenses') (Join-Path $stage 'licenses')
 $sshVendor = Join-Path $here 'vendor\ssh'
 if (-not (Test-Path (Join-Path $sshVendor 'Posh-SSH\4.0.0\Assembly\Renci.SshNet.dll'))) { throw "缺少自带 SSH 组件：$sshVendor" }
 New-Item -ItemType Directory -Path (Join-Path $stage 'runtime') -Force | Out-Null

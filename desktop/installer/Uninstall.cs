@@ -46,7 +46,8 @@ namespace AtomFlowUninstall
                 RemoveShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "AtomFlow.lnk"), appDir);
                 RemoveShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "AtomFlow.lnk"), appDir);
 
-                string[] files = new string[] { "AtomFlow.exe", "hf.ps1", "hf.cmd", "_hfssh.cs", "config.example.json", "VERSION", "README-BETA.txt" };
+                string[] files = new string[] { "AtomFlow.exe", "hf.ps1", "hf.cmd", "_hfssh.cs", "config.example.json", "VERSION", "LICENSE", "THIRD_PARTY_NOTICES.md", "README-BETA.txt",
+                    "licenses/echarts-notice.txt", "licenses/echarts.txt", "licenses/element-plus.txt", "licenses/posh-ssh.txt", "licenses/vue.txt" };
                 foreach (string f in files)
                 {
                     try { string p = Path.Combine(appDir, f); if (File.Exists(p)) File.Delete(p); } catch { }
@@ -56,6 +57,7 @@ namespace AtomFlowUninstall
                 {
                     try { string p = Path.Combine(appDir, d); if (Directory.Exists(p)) Directory.Delete(p, true); } catch { }
                 }
+                try { Directory.Delete(Path.Combine(appDir, "licenses"), false); } catch { }
                 // config.json and any user files are intentionally preserved; remove app dir only when empty.
                 try { if (Directory.Exists(appDir) && Directory.GetFileSystemEntries(appDir).Length == 0) Directory.Delete(appDir, false); } catch { }
 

@@ -105,3 +105,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./desktop/build_installer.ps
 [配置与使用指南](GUIDE.md) · [桌面版构建说明](desktop/README.md) · [Web 界面说明](webui/README.md) · [验收包说明](examples/self-check/README.md)
 
 欢迎通过 [Issues](https://github.com/linxuan-260/AtomFlow/issues) 反馈问题。请附上版本号、操作步骤、预期结果和实际现象，分享截图或日志前记得隐去敏感信息。
+
+## 开源许可
+
+AtomFlow 自有代码采用 [GNU GPL 第 3 版](LICENSE)（`GPL-3.0-only`）。你可以使用、研究、修改和商用。向他人分发受 GPL 覆盖的修改版时，请保留版权和许可声明，标明修改及日期，并按 GPLv3 允许接收者继续修改和分享。分发可执行程序时，还需按第 6 条提供相应源码，包括构建和安装所需的脚本。
+
+个人或组织内部使用通常无需公开修改。仅通过网络提供服务一般也不会触发 GPLv3 的源码提供义务。欢迎通过 Pull Request 分享改进。
+
+第三方组件保留各自的许可，详见[第三方说明](THIRD_PARTY_NOTICES.md)。使用 AtomFlow 提交任务不会自动改变科研输入、计算结果或独立程序的许可。
