@@ -11,8 +11,37 @@ import tempfile
 import task_spec
 
 
+def normalize_repo_path(value):
+    """校验 GitHub 仓库内的上传根目录（相对路径）。留空 / . / / 表示仓库根目录。"""
+    if value is None:
+        value = '计算结果'
+    if not isinstance(value, str):
+        raise ValueError('GitHub 上传目录必须是字符串')
+    raw = value.strip().replace('\\', '/')
+    if raw in ('', '.', '/'):
+        return ''
+    if any(ord(ch) < 32 for ch in raw):
+        raise ValueError('GitHub 上传目录包含非法控制字符')
+    parts = []
+    for part in raw.strip('/').split('/'):
+        if part in ('', '.'):
+            continue
+        if part == '..':
+            raise ValueError('GitHub 上传目录不能包含 ..')
+        if part.lower() == '.git':
+            raise ValueError('GitHub 上传目录不能包含 .git')
+        if len(part) > 100 or part.endswith(' '):
+            raise ValueError('GitHub 上传目录片段不合法')
+        parts.append(part)
+    out = '/'.join(parts)
+    if len(out) > 200:
+        raise ValueError('GitHub 上传目录过长')
+    return out
+
+
 def destination(config):
-    return tuple(str(config.get(k) or '') for k in ('repo', 'branch', 'repoDir'))
+    return (str(config.get('repo') or ''), str(config.get('branch') or ''),
+            str(config.get('repoDir') or ''), normalize_repo_path(config.get('repoPath', '计算结果')))
 
 
 def validate_remote(url, repo):
@@ -22,7 +51,7 @@ def validate_remote(url, repo):
 
 
 def publish(config, reports):
-    repo, branch, checkout = destination(config)
+    repo, branch, checkout, repo_path = destination(config)
     if not (repo and branch and checkout and Path(checkout).is_dir()):
         raise ValueError('请配置 Git 仓库、分支和本地目录')
     if not reports:
@@ -62,9 +91,9 @@ def publish(config, reports):
             if task_spec.scan_tar_restricted(snapshot):
                 raise ValueError('报告含受限文件、嵌套归档或无法校验，已取消同步')
             stamp = re.sub(r'^(\d{4})(\d{2})(\d{2})_', r'\1-\2-\3_', stamp)
-            folder = f'计算结果/{name}/{stamp}'
+            folder = ((repo_path + '/') if repo_path else '') + f'{name}/{stamp}'
             meta = {'task_name': name, 'report_sha256': hashlib.sha256(data).hexdigest(),
-                    'report_size': len(data), 'report_archived': True}
+                    'report_size': len(data), 'report_archived': True, 'repo_path': repo_path}
             path = folder + '/' + report.name
             blob = git('hash-object', '-w', '--stdin', data=data)
             existing = git('ls-files', '-s', '--', folder + '/')

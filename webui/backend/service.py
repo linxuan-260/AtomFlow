@@ -1256,14 +1256,16 @@ class LiveService:
         exc = [{'path': e['path'], 'size': size_map.get(e['path'], 0), 'reason': e['reason']} for e in flt['excluded']]
         token = secrets.token_hex(8)
         dest = archive_git.destination(self._git_config())
+        repo_path = dest[3] if len(dest) > 3 else '计算结果'
         if issue:
             self._tokens[('ghpub', t['taskUuid'])] = (token, time.time() + 300, dest, inc)
+        target_text = dest[0] + ' @ ' + dest[1] + ' · 仓库目录 /' + (repo_path + '/' if repo_path else '') + '<任务名>/<时间>/report.tar.gz'
         return {'ok': True, 'task': name, 'taskUuid': t['taskUuid'], 'paths': rels,
                 'included': inc, 'excluded': exc,
                 'includedCount': len(inc), 'excludedCount': len(exc),
                 'includedSize': sum(x['size'] for x in inc), 'excludedSize': sum(x['size'] for x in exc),
-                'gitAvailable': bool(all(dest) and shutil.which('git')),
-                'target': dest[0] + ' @ ' + dest[1], 'token': token,
+                'gitAvailable': bool(dest[0] and dest[1] and dest[2] and shutil.which('git')),
+                'target': target_text, 'repoPath': repo_path, 'token': token,
                 'note': '本地下载与 GitHub 上传完全分离；POTCAR、凭据、密钥等受限制文件已自动排除，不会同步至 GitHub。'}
 
     def github_publish(self, name, task_uuid, paths, rules, token=None, confirm=False):

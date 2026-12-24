@@ -11,6 +11,7 @@ r"""AtomFlow 服务器配置管理（多套服务器 profile）。
 """
 import base64
 import json
+import archive_git
 import os
 import re
 import secrets
@@ -221,6 +222,11 @@ def normalize(raw, existing=None):
     if not re.match(r'^[A-Za-z0-9_./-]{1,64}$', branch):
         raise ProfileError('GitHub 分支名不合法')
     repo_dir = local_dir('repoDir', 'repoDir', '')
+    repo_path_raw = pick('repoPath', base_legacy.get('repoPath', '计算结果'))
+    try:
+        repo_path = archive_git.normalize_repo_path(repo_path_raw)
+    except ValueError as e:
+        raise ProfileError('GitHub 上传目录不合法: %s' % e)
 
     def prog(key):
         v = pick(key, ex.get(key, ''))
@@ -252,6 +258,7 @@ def normalize(raw, existing=None):
         'repo': repo,
         'branch': branch,
         'repoDir': repo_dir,
+        'repoPath': repo_path,
         'gpumdPath': gpumd_path,
         'vaspPath': vasp_path,
         'rememberPassword': bool(pick('rememberPassword', False)),
@@ -272,7 +279,7 @@ def runtime_config(p):
     """把 profile 转成 hf_web.ps1 / hf.ps1 读取的 config.json 形状（不含密码）。"""
     return {
         'repo': p.get('repo', ''), 'branch': p.get('branch', 'main'),
-        'repoDir': p.get('repoDir', ''), 'localRoot': p.get('localRoot', ''),
+        'repoDir': p.get('repoDir', ''), 'repoPath': p.get('repoPath', '计算结果'), 'localRoot': p.get('localRoot', ''),
         'pkgDir': p.get('pkgDir', ''), 'resultDir': p.get('resultDir', ''),
         'backupDir': p.get('backupDir', ''),
         'server': {
@@ -532,6 +539,7 @@ def ensure_initialized():
                     'repo': cfg.get('repo', ''),
                     'branch': cfg.get('branch', 'main'),
                     'repoDir': cfg.get('repoDir', ''),
+                    'repoPath': cfg.get('repoPath', '计算结果'),
                     'gpumdPath': cfg.get('gpumdPath', ''),
                     'vaspPath': cfg.get('vaspPath', ''),
                     'rememberPassword': bool(copied_cred),
@@ -551,7 +559,7 @@ def ensure_initialized():
                     'remoteIncoming': srv.get('incoming') or 'incoming', 'remoteRuns': srv.get('runs') or 'runs',
                     'localRoot': cfg.get('localRoot', ''), 'pkgDir': cfg.get('pkgDir', ''),
                     'resultDir': cfg.get('resultDir', ''), 'backupDir': cfg.get('backupDir', ''),
-                    'repo': cfg.get('repo', ''), 'branch': cfg.get('branch', 'main'), 'repoDir': cfg.get('repoDir', ''),
+                    'repo': cfg.get('repo', ''), 'branch': cfg.get('branch', 'main'), 'repoDir': cfg.get('repoDir', ''), 'repoPath': cfg.get('repoPath', '计算结果'),
                     'gpumdPath': '', 'vaspPath': '', 'rememberPassword': bool(copied_cred), 'autoLogin': False,
                     'legacy': True, 'createdAt': time.time(), 'updatedAt': time.time(),
                 }]}
@@ -597,6 +605,7 @@ def public_profile(p):
         'remoteIncoming', 'remoteRuns', 'localRoot', 'pkgDir', 'resultDir', 'backupDir',
         'repo', 'branch', 'repoDir', 'gpumdPath', 'vaspPath', 'rememberPassword', 'autoLogin',
         'createdAt', 'updatedAt')}
+    out['repoPath'] = p.get('repoPath') if p.get('repoPath') is not None else '计算结果'
     out['legacy'] = bool(p.get('legacy'))
     out['hasStoredPassword'] = has_cred(pid, p)
     out['hasStoredJumpPassword'] = has_jump_cred(pid, p)

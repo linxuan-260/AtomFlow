@@ -670,7 +670,7 @@ class MockService:
         return {'ok': True, 'mock': True, 'task': name, 'taskUuid': t['taskUuid'], 'paths': rels,
                 'included': inc, 'excluded': exc, 'includedCount': len(inc), 'excludedCount': len(exc),
                 'includedSize': sum(x['size'] for x in inc), 'excludedSize': sum(x['size'] for x in exc),
-                'gitAvailable': True, 'token': tok,
+                'gitAvailable': True, 'target': 'mock-org/demo-project @ main · 仓库目录 /计算结果/<任务名>/<时间>/report.tar.gz', 'token': tok,
                 'note': '本地下载与 GitHub 上传完全分离；POTCAR、凭据、密钥等受限制文件已自动排除，不会同步至 GitHub。'}
 
     def github_publish(self, name, task_uuid, paths, rules, token=None, confirm=False):

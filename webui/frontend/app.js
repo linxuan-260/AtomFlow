@@ -115,6 +115,8 @@
         selectedRuns: [], showHiddenRuns: false, taskPrefs: {},
         pkgTab: 'upload',
         fetchAlsoSync: false,
+        repoPathDraft: '',
+        repoPathDirty: false,
         draft: null,
         upload: { kind: 'folder', name: '', template: 'auto', scriptName: 'run.sh', scriptContent: '#!/bin/bash\necho "hello from AtomFlow task"\n', busy: false, error: '', progress: '' },
         customSubmitDlg: { visible: false, node: '', pre: null, command: '', confirm: false, gpuAck: false, submitting: false, out: '', error: '' },
@@ -744,6 +746,7 @@
           repo: base.repo != null ? base.repo : (isEdit ? '' : (act.repo || '')),
           branch: base.branch || (isEdit ? 'main' : (act.branch || 'main')),
           repoDir: base.repoDir || (isEdit ? '' : (act.repoDir || '')),
+          repoPath: base.repoPath != null ? base.repoPath : (isEdit ? '' : (act.repoPath != null ? act.repoPath : '计算结果')),
           gpumdPath: base.gpumdPath || '', vaspPath: base.vaspPath || '',
           rememberPassword: isEdit ? !!base.hasStoredPassword : (base.rememberPassword == null ? true : !!base.rememberPassword),
           autoLogin: !!base.autoLogin,
@@ -766,7 +769,7 @@
           remoteBase: String(e.remoteBase || '').trim(), remoteIncoming: e.remoteIncoming || 'incoming', remoteRuns: e.remoteRuns || 'runs',
           localRoot: String(e.localRoot || '').trim(), pkgDir: String(e.pkgDir || '').trim(), resultDir: String(e.resultDir || '').trim(),
           backupDir: String(e.backupDir || '').trim(),
-          repo: String(e.repo || '').trim(), branch: String(e.branch || 'main').trim(), repoDir: String(e.repoDir || '').trim(),
+          repo: String(e.repo || '').trim(), branch: String(e.branch || 'main').trim(), repoDir: String(e.repoDir || '').trim(), repoPath: String(e.repoPath || '').trim(),
           gpumdPath: String(e.gpumdPath || '').trim(), vaspPath: String(e.vaspPath || '').trim(),
           rememberPassword: !!e.rememberPassword, autoLogin: !!e.autoLogin
         };
@@ -971,7 +974,7 @@
           else if (p === 'packages') { await this.loadPackages(force); await this.loadNodes(); }
           else if (p === 'results') { await this.loadResults(force); await this.loadNodes(); }
           else if (p === 'history') { await this.loadHistory(); }
-          else if (p === 'sync') { await this.loadMeta(); await this.loadPackages(force); await this.loadResults(force); }
+          else if (p === 'sync') { await this.loadMeta(); await this.loadPackages(force); await this.loadResults(force); if (!this.repoPathDirty) { const ap = this.activeProfile; this.repoPathDraft = ap ? (ap.repoPath != null ? ap.repoPath : '计算结果') : ''; } }
           else if (p === 'settings') {
             await this.loadMeta(); await this.loadSettings();
             if (!this.isOffline) await this.loadNodes();
@@ -1236,9 +1239,38 @@
         });
       },
       doSync() {
-        this.confirmThen('批量同步至 ' + ((this.meta && this.meta.config && this.meta.config.repo) || '未配置仓库') + '，把本地「计算结果」下所有未归档报告提交并推送到 GitHub（' + ((this.meta && this.meta.config && this.meta.config.branch) || 'main') + '），是否继续？', () => {
+        const ap = this.activeProfile || {}; const rp = (ap.repoPath != null ? ap.repoPath : '计算结果');
+        this.confirmThen('批量同步至 ' + ((this.meta && this.meta.config && this.meta.config.repo) || '未配置仓库') + ' @ ' + ((this.meta && this.meta.config && this.meta.config.branch) || 'main') + '，上传目录：/' + (rp ? rp + '/' : '（仓库根目录）') + '<任务名>/<时间>/，是否继续？', () => {
           this.runAction('同步归档计算结果', () => jpost('/api/actions/sync', {}));
         });
+      },
+      async saveGitTarget() {
+        const p = this.activeProfile;
+        if (!p) { EP.ElMessage.warning('尚未选择服务器配置'); return; }
+        this.actionBusy = true;
+        try {
+          const body = {
+            name: p.name, host: p.host, port: p.port, user: p.user, authMethod: p.authMethod || 'password',
+            jump: p.jump || { enabled: false, host: '', port: 22, user: '' }, nodes: p.nodes || [],
+            remoteBase: p.remoteBase || '', remoteIncoming: p.remoteIncoming || 'incoming', remoteRuns: p.remoteRuns || 'runs',
+            localRoot: p.localRoot || '', pkgDir: p.pkgDir || '', resultDir: p.resultDir || '', backupDir: p.backupDir || '',
+            repo: p.repo || '', branch: p.branch || 'main', repoDir: p.repoDir || '',
+            repoPath: String(this.repoPathDraft == null ? '' : this.repoPathDraft).trim(),
+            gpumdPath: p.gpumdPath || '', vaspPath: p.vaspPath || '',
+            rememberPassword: !!p.rememberPassword, autoLogin: !!p.autoLogin
+          };
+          const r = await api('/api/servers/' + encodeURIComponent(p.id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+          if (!r || r.ok === false) { EP.ElMessage.error((r && r.error) || '保存 GitHub 上传目录失败'); return; }
+          this.repoPathDirty = false;
+          await this.refreshServers();
+          try {
+            const st = await api('/api/auth/state');
+            if (st && st.profile) { this.auth = Object.assign({}, this.auth, st, { profile: st.profile }); this.repoPathDraft = st.profile.repoPath != null ? st.profile.repoPath : '计算结果'; }
+          } catch (e) { /* ignore */ }
+          EP.ElMessage.success('GitHub 上传目录已保存：/' + (this.repoPathDraft ? this.repoPathDraft : '（仓库根目录）'));
+          this.loadMeta().catch(() => {});
+        } catch (e) { EP.ElMessage.error('保存失败：' + (e.message || e)); }
+        finally { this.actionBusy = false; }
       },
       taskKey(t) { return (t && (t.taskUuid || ((t.legacy || t.isLegacy) ? ('legacy:' + t.name + ':' + (t.startTime || '')) : t.name))) || ''; },
       ownerClass(t) {
@@ -2279,6 +2311,12 @@
             <div class="card-head"><span class="title">GitHub 仓库</span><span class="spacer"></span><el-button size="small" @click="refresh(true)">刷新</el-button></div>
             <div class="kv">
               <div class="k">仓库 / 分支</div><div class="v">{{ meta && meta.config ? meta.config.repo : '—' }} @ {{ meta && meta.config ? meta.config.branch : '—' }}</div>
+              <div class="k">上传目录（仓库内）</div>
+              <div class="v">
+                <el-input v-model="repoPathDraft" size="small" style="width:280px" placeholder="留空表示仓库根目录，例如 results 或 计算结果" @input="repoPathDirty = true"></el-input>
+                <el-button size="small" type="primary" style="margin-left:8px" :loading="actionBusy" @click="saveGitTarget()">保存上传目录</el-button>
+                <div class="small muted" style="margin-top:4px">推送路径：<code>/{{ repoPathDraft || '' }}{{ repoPathDraft ? '/' : '' }}&lt;任务名&gt;/&lt;时间&gt;/report.tar.gz</code>（每个服务器配置独立保存；默认「计算结果」，留空或 / 表示仓库根目录）</div>
+              </div>
               <div class="k">最新提交</div><div class="v">{{ pkgData ? pkgData.commit : '—' }}</div>
               <div class="k">提交时间</div><div class="v">{{ pkgData ? pkgData.date : '—' }}</div>
               <div class="k">计算包数量</div><div class="v">{{ pkgs.length }} 个 zip（scripts/）</div>
@@ -2288,7 +2326,7 @@
           <div class="card">
             <div class="card-head">
               <span class="title">同步归档计算结果</span>
-              <span class="hint">批量同步：把本地「计算结果」中的报告提交并 push 到 origin/{{ meta && meta.config ? meta.config.branch : 'main' }}</span>
+              <span class="hint">批量同步：把本地「计算结果」中的报告提交并 push 到 origin/{{ meta && meta.config ? meta.config.branch : 'main' }}；仓库上传目录可在上方设置</span>
               <span class="spacer"></span>
               <el-button size="small" type="primary" :loading="actionBusy" @click="doSync()">同步归档</el-button>
             </div>
@@ -2702,6 +2740,7 @@
           <label class="fld"><span>仓库（owner/repo）</span><el-input v-model="serverMgr.editing.repo" placeholder="owner/repo" size="small"></el-input></label>
           <label class="fld"><span>分支</span><el-input v-model="serverMgr.editing.branch" size="small"></el-input></label>
           <label class="fld wide"><span>本地仓库目录</span><el-input v-model="serverMgr.editing.repoDir" size="small"></el-input></label>
+          <label class="fld wide"><span>GitHub 上传目录（仓库内路径，留空或 / 表示仓库根目录）</span><el-input v-model="serverMgr.editing.repoPath" size="small" placeholder="例如 results 或 计算结果（不同仓库结构可在此自定义）"></el-input></label>
         </div>
 
         <div class="section-title">程序路径</div>
