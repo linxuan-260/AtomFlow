@@ -26,3 +26,6 @@ desktop/dist/
 # 用户上传草稿与同步暂存
 uploads/
 sync_staging/
+desktop/installer/_staging/
+desktop/installer/payload.zip
+desktop/dist/

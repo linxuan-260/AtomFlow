@@ -37,28 +37,34 @@ AtomFlow 面向允许直接在计算节点运行任务的课题组集群。登�
 
 ## 快速开始
 
-### 1. 在 Windows 上准备桌面版
+### 1. 安装 Windows 桌面版（推荐：双击安装）
 
-在 GitHub 点击 **Code → Download ZIP**，解压到准备长期保留的目录。安装 Python 3.10+ 和 Microsoft Edge WebView2 Runtime，然后在项目根目录打开 Windows PowerShell 5.1。
+从 [Releases](https://github.com/linxuan-260/AtomFlow/releases/tag/v1.0.0-beta.2) 下载 **`AtomFlow-Setup-1.0.0-beta.2.exe`**，双击运行，按向导完成安装。安装到当前用户目录（默认 `%LOCALAPPDATA%\Programs\AtomFlow`），无需管理员权限，自动创建桌面与开始菜单快捷方式。
+
+- **自带独立运行环境**：安装包内已包含 Python 运行时（PyInstaller 封装）与 SSH 组件（Posh-SSH / SSH.NET），不需要安装 Python、pip、Git 或 PowerShell 模块。
+- **不修改系统环境**：不会安装系统级 Python，不覆盖或影响电脑上已有的 Python / Anaconda，不修改 PATH，也不修改已有 Python 环境。
+- **保留个人数据**：首次安装仅在缺少 `config.json` 时生成占位配置；升级安装与卸载均保留 `config.json`、`%USERPROFILE%\.hf_assistant\`（服务器配置、DPAPI 凭据、主机指纹、个人工作空间）以及本地计算结果和历史记录；卸载只移除 AtomFlow 程序文件与快捷方式。
+- **WebView2**：Windows 11 通常已自带 WebView2 Runtime；若缺失，AtomFlow 会自动回退到系统浏览器入口，不影响使用。
+- 安装完成后打开 AtomFlow，在登录界面填写服务器地址、SSH 端口、用户名和密码；首次连接核对我们显示的主机指纹，然后按向导选择个人工作空间。计算节点白名单可在登录前的「服务器管理」或登录后的设置中编辑（也可在 `config.json` 的 `allowedNodes` 中填写）。
+
+<details>
+<summary>开发者：从源码运行 / 重新构建（可选）</summary>
+
+需要 Windows 10/11、Windows PowerShell 5.1、Python 3.10+、Microsoft Edge WebView2 Runtime 与 Posh-SSH 模块（源码运行才需要；安装版用户无需安装）。
 
 ```powershell
-# 首次配置。已有配置时保留原文件
-if (-not (Test-Path .\config.json)) {
-    Copy-Item .\config.example.json .\config.json
-}
+if (-not (Test-Path .\config.json)) { Copy-Item .\config.example.json .\config.json }
 notepad .\config.json
-```
-
-参考 [配置模板](config.example.json)，填写服务器地址、端口、用户名、项目目录和允许使用的计算节点。请把密码留到登录窗口输入。
-
-```powershell
-# 已安装 Posh-SSH 时可跳过第一行
 Install-Module Posh-SSH -Scope CurrentUser
-python -m pip install -r .\desktop\requirements-desktop.txt
-powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\build.ps1
+python -m pip install -r ./desktop/requirements-desktop.txt
+powershell -NoProfile -ExecutionPolicy Bypass -File ./desktop/build.ps1
+# 生成一键安装程序（需要 .NET Framework 自带 csc.exe，无需安装 Inno Setup）：
+powershell -NoProfile -ExecutionPolicy Bypass -File ./desktop/build_installer.ps1
 ```
 
-构建脚本会安装桌面应用、创建快捷方式并执行自检。请保留源码目录，桌面版运行时仍会读取其中的配置和脚本。也可以使用[本地 Web 界面](webui/README.md)。
+安装包构建脚本会先运行 PyInstaller，再随包放入 `hf.ps1`、`_hfssh.cs`、`config.example.json` 与 `desktop/vendor/ssh` 中的 SSH 组件，输出 `desktop\dist\AtomFlow-Setup-<版本>.exe`。也可以使用[本地 Web 界面](webui/README.md)。
+
+</details>
 
 ### 2. 连接服务器
 

@@ -40,32 +40,35 @@ AtomFlow/
 
 ## 快速开始
 
-### 1. 准备配置（不要提交到 Git）
+### 1. 安装桌面版（推荐）
+
+从 [Releases](https://github.com/linxuan-260/AtomFlow/releases/tag/v1.0.0-beta.2) 下载 **`AtomFlow-Setup-1.0.0-beta.2.exe`** 并双击安装。安装程序仅写入当前用户目录（默认 `%LOCALAPPDATA%\Programs\AtomFlow`），创建桌面/开始菜单快捷方式与卸载入口，不请求管理员权限。
+
+- 自带 PyInstaller 打包的 Python 运行时与 SSH 组件（`runtime/ssh` 中随包携带 Posh-SSH / SSH.NET），**不需要** Python、pip、Git、PowerShell Posh-SSH 模块。
+- 不安装系统级 Python，不覆盖或修改电脑已有 Python / Anaconda，不修改 PATH。
+- 首次安装若没有 `config.json` 会从 `config.example.json` 生成占位配置；已有 `config.json`、`%USERPROFILE%\.hf_assistant\` 中的服务器配置、DPAPI 凭据、主机指纹、个人工作空间、历史任务和本地计算结果在升级/卸载时均保留。卸载只移除程序文件与快捷方式。
+- 缺少 WebView2 时自动回退系统浏览器入口。
+- 打开软件后在登录界面填写服务器地址/端口/用户名/密码，首次连接核对主机指纹并按向导配置个人目录与允许的计算节点；无需手动编辑 `config.json`。
+
+### 2. 从源码运行 / 开发构建（可选）
+
+需要 Windows 10/11、PowerShell 5.1、Python 3.10+、WebView2 Runtime、Posh-SSH 模块。
 
 ```powershell
-Copy-Item config.example.json config.json
-# 编辑 config.json，填写你自己的服务器地址、端口、用户名、远程目录与计算节点列表
+Copy-Item config.example.json config.json   # 首次配置；勿提交真实服务器地址/凭据
+Install-Module Posh-SSH -Scope CurrentUser
+python -m pip install -r ./desktop/requirements-desktop.txt
+powershell -NoProfile -ExecutionPolicy Bypass -File ./desktop/build.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File ./desktop/build_installer.ps1   # 重新生成 Setup.exe
 ```
 
 `config.json`、`tasks.json`、日志、`webui/data/`、`%USERPROFILE%\.hf_assistant\` 已被 `.gitignore` 忽略；**请勿将真实服务器地址、账号、密码、主机指纹或个人路径提交到公开仓库**。
 
-### 2. 环境依赖
-
-- Windows 10/11，Windows PowerShell 5.1
-- Python 3.10+（Web UI 依赖见 `webui/requirements.txt`）
-- PowerShell 模块 Posh-SSH（提供 `Renci.SshNet.dll`）用于 SSH/SFTP
-- 桌面端另需 `desktop/requirements-desktop.txt` 与 Microsoft Edge WebView2 Runtime
-
-```powershell
-pip install -r webui/requirements.txt
-Install-Module Posh-SSH -Scope CurrentUser   # 如尚未安装
-```
-
 ### 3. 启动方式
 
-- **Web UI**：双击 `webui\start.bat`，或 `python webui\run_webui.py`，浏览器访问 `http://127.0.0.1:8765/`。
-- **桌面版**：`powershell -ExecutionPolicy Bypass -File desktop\build.ps1` 打包并安装到 `%LOCALAPPDATA%\Programs\AtomFlow\`，创建桌面与开始菜单快捷方式。
-- 首次启动进入登录界面：填写服务器 SSH 信息 → 首次连接核对并确认主机指纹 → 登录成功后按向导配置个人工作空间。
+- **桌面版**：运行安装后的 `AtomFlow.exe`（桌面/开始菜单快捷方式），或使用 `desktop/build.ps1` 部署到 `%LOCALAPPDATA%\Programs\AtomFlow\`。
+- **Web UI（开发）**：双击 `webui\start.bat`，或 `python webui/run_webui.py`，访问 `http://127.0.0.1:8765/`。
+- 首次启动进入登录界面：填写服务器 SSH 信息 → 核对并确认首次连接的主机指纹 → 登录成功后按向导配置个人工作空间。
 
 ### 4. 自动登录与离线模式
 

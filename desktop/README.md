@@ -11,23 +11,32 @@ AtomFlow Windows 桌面端：PyWebView（WebView2）独立窗口 + 系统托盘�
 - 后台任务异常监视（每 30 秒检查，系统通知同一次异常只通知一次；未登录/离线时不轮询远端任务）；
 - 窗口位置/大小与最大化状态记忆。
 
-## 依赖
+## 安装（最终用户）
+
+下载 `AtomFlow-Setup-1.0.0-beta.2.exe` 双击安装即可，安装到 `%LOCALAPPDATA%\Programs\AtomFlow`，无需管理员权限，无需安装 Python、pip、Git、Posh-SSH 或 WebView2 Runtime（缺 WebView2 时自动回退系统浏览器）。
+
+- 安装包内自带 PyInstaller Python 运行时、SSH 组件（`runtime/ssh/Posh-SSH/4.0.0`）及 `hf.ps1` / `_hfssh.cs` / `config.example.json`；
+- 不修改系统 PATH、不安装系统 Python、不影响已有 Python/Anaconda；
+- 首次安装缺少 `config.json` 时生成占位模板；升级安装不覆盖既有 `config.json`；
+- 卸载只移除程序文件与快捷方式，保留 `config.json`、`%USERPROFILE%\.hf_assistant\`（配置/凭据/工作空间）与本地结果/历史数据。
+
+## 开发依赖与构建（从源码）
 
 ```powershell
 pip install -r requirements-desktop.txt
 ```
 
-另需：Windows 10/11、Python 3.10+、WebView2 Runtime（Win11 一般自带）、PowerShell 模块 Posh-SSH（SSH/SFTP 所需 `Renci.SshNet.dll`）。
-
-## 打包与安装
+另需：Windows 10/11、Python 3.10+（仅开发构建使用）、PowerShell 模块 Posh-SSH（仅开发机源码运行；安装版使用随包组件）。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\build.ps1
+powershell -ExecutionPolicy Bypass -File ./build.ps1            # PyInstaller 构建并部署到 LOCALAPPDATA
+powershell -ExecutionPolicy Bypass -File ./build_installer.ps1  # 生成 dist\AtomFlow-Setup-<版本>.exe
 ```
 
-- `build.ps1` 生成图标 → PyInstaller 打包 → 部署到 `%LOCALAPPDATA%\Programs\AtomFlow\`（安装目录默认使用英文/通用名，避免中文路径带来的低完整性权限问题）→ 创建桌面与开始菜单快捷方式 → `--self-test` 自检。
+- `build_installer.ps1` 使用 PyInstaller 产物 + 根目录运行脚本 + `desktop/vendor/ssh` 组装独立安装目录，使用 Windows 自带 .NET `csc.exe` 编译安装器与卸载器，无需安装 Inno Setup。
+- 安装器静默参数（用于测试/运维）：`/S` 静默安装、`/DIR=<绝对路径>` 指定目录；卸载器：`Uninstall.exe /S`。
 - 开发调试：`python launcher.py`（或 `python launcher.py --smoke 14`、`--self-test`、`--browser`、`--no-tray`）。
-- 应用运行需要读取根目录的 `config.json`、`hf.ps1`、`_hfssh.cs` 等运行文件；`launcher.py` 按 `HF_ASSISTANT_HOME` 环境变量 → `%USERPROFILE%\.hf_assistant\home.txt` 指向路径 → 可执行文件/源码相邻目录 → 默认目录顺序定位。请勿将 `config.json`、日志或凭据提交到 Git。
+- 应用运行需要读取根目录的 `config.json`、`hf.ps1`、`_hfssh.cs` 等运行文件；安装版放在同一安装目录，源码版按 `HF_ASSISTANT_HOME` → `%USERPROFILE%\.hf_assistant\home.txt` → 相邻目录顺序定位。请勿将 `config.json`、日志或凭据提交到 Git。
 
 ## 打包配置
 

@@ -75,6 +75,26 @@ def run_ps(action, name='', node='', lines=0, offline=False, timeout=150, extra_
         kwargs['startupinfo'] = si
         kwargs['creationflags'] = 0x08000000  # CREATE_NO_WINDOW
     envx = os.environ.copy()
+    # 安装版自带 SSH.NET / Posh-SSH 模块（app/runtime/ssh），仅对本子进程优先注入模块路径，
+    # 不修改用户或系统环境变量；找不到系统 Posh-SSH 时也能工作。
+    try:
+        roots = []
+        for cand in (os.environ.get('HF_ASSISTANT_HOME'),
+                     os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else '',
+                     str(ROOT)):
+            if not cand:
+                continue
+            p_ssh = Path(cand) / 'runtime' / 'ssh'
+            if p_ssh.is_dir():
+                sp = str(p_ssh)
+                if sp not in roots:
+                    roots.append(sp)
+        if roots:
+            old_mp = envx.get('PSModulePath') or ''
+            envx['PSModulePath'] = ';'.join(roots + ([old_mp] if old_mp else []))
+            envx['HF_BUNDLED_SSH'] = roots[0]
+    except Exception:
+        pass
     if use_session:
         envx.update(_session_env())
     if extra_env:
