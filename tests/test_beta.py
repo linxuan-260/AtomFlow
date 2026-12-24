@@ -1,5 +1,6 @@
 import base64
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -49,21 +50,25 @@ class Beta(unittest.TestCase):
         self.s.task_log.assert_not_called()
 
     def test_worker(self):
-        tpl = (BACK / 'ps/worker.sh').read_text()
+        tpl = (BACK / 'ps/worker.sh').read_text(encoding='utf-8-sig')
         for code in (0, 9):
-            d = self.tmp / str(code)
+            # Pass the native path via cwd. Bash only sees a quoted relative path.
+            d = self.tmp / f"worker's run {code}"
             d.mkdir()
             cmd = base64.b64encode(f'echo ok; exit {code}'.encode()).decode()
-            body = tpl.replace('{{DIR}}', str(d)).replace('{{B64}}', cmd)
-            result = subprocess.check_output(['bash', '-s'], input=body, text=True)
+            body = tpl.replace('{{DIR}}', shlex.quote(d.name)).replace('{{B64}}', cmd)
+            # Binary stdin keeps LF line endings on Windows.
+            result = subprocess.check_output(
+                ['bash', '-s'], cwd=self.tmp, input=body.encode('utf-8')
+            ).decode('utf-8')
             self.assertRegex(result, r'^PID=\d+')
             flag = d / '.atomflow-exit'
             for _ in range(100):
                 if flag.exists():
                     break
                 time.sleep(.02)
-            self.assertEqual(int(flag.read_text()), code)
-            self.assertEqual((d / 'atomflow_run.log').read_text().strip(), 'ok')
+            self.assertEqual(int(flag.read_text(encoding='utf-8-sig')), code)
+            self.assertEqual((d / 'atomflow_run.log').read_text(encoding='utf-8-sig').strip(), 'ok')
 
     def test_busy(self):
         raw = 'GPU=0,RTX,99,100,24000\nAPP=77,gpumd,[N/A]'
@@ -113,8 +118,8 @@ class Beta(unittest.TestCase):
                 plan = package_plan.plan(z.stem)
                 self.assertIsNotNone(plan)
                 script = self.extract(z) / plan['script']
-                self.assertIn(plan['arg'], script.read_text())
-                subprocess.run(['bash', '-n', str(script)], check=True)
+                self.assertIn(plan['arg'], script.read_text(encoding='utf-8-sig'))
+                subprocess.run(['bash', '-n'], input=script.read_bytes(), check=True)
 
     def test_single_file_and_publish_scope(self):
         s = self.s
@@ -154,11 +159,11 @@ class Beta(unittest.TestCase):
             self.assertEqual(t['status'], expected)
 
     def test_gpu_guard(self):
-        script = (BACK / 'ps/hf_web.ps1').read_text()
+        script = (BACK / 'ps/hf_web.ps1').read_text(encoding='utf-8-sig')
         guard = script.split("$guard = @'", 1)[1].split("'@", 1)[0].replace('{{APPROVED}}', '12')
         for fake, code in [('echo 12', 0), ('echo 13', 1), ('return 1', 1)]:
             body = 'nvidia-smi() { ' + fake + '; }\n' + guard + '\nexit 0'
-            r = subprocess.run(['bash', '-s'], text=True, input=body, capture_output=True)
+            r = subprocess.run(['bash', '-s'], input=body.encode('utf-8'), capture_output=True)
             self.assertEqual(r.returncode, code, r.stderr)
 
     def test_custom_end_to_end_without_ssh(self):
@@ -180,7 +185,7 @@ class Beta(unittest.TestCase):
 
     def test_git(self):
         def git(*args):
-            return subprocess.check_output(['git', *args], cwd=self.tmp, text=True).strip()
+            return subprocess.check_output(['git', *args], cwd=self.tmp, encoding='utf-8').strip()
         git('init', '-q', '-b', 'main')
         git('config', 'user.name', 'test')
         git('config', 'user.email', 'test@example.invalid')
@@ -193,7 +198,7 @@ class Beta(unittest.TestCase):
         d.mkdir(parents=True)
         report = d / 'report.tar.gz'
         csv = d / 'result.csv'
-        csv.write_text('123')
+        csv.write_bytes(b'123')
         git('add', str(csv))
         before = git('write-tree')
         with self.assertRaises(ValueError):
@@ -212,7 +217,7 @@ class Beta(unittest.TestCase):
             self.assertEqual(len(files.splitlines()), 2)
             self.assertNotIn('result.csv', files)
             hook = self.tmp / 'origin.git/hooks/pre-receive'
-            hook.write_text('#!/bin/sh\nexit 1\n')
+            hook.write_bytes(b'#!/bin/sh\nexit 1\n')
             hook.chmod(0o755)
             next_file = d.parent / '20261224_111112/report.tar.gz'
             next_file.parent.mkdir()
