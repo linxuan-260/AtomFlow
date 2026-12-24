@@ -114,10 +114,11 @@
         wsScopeOnly: true,
         selectedRuns: [], showHiddenRuns: false, taskPrefs: {},
         pkgTab: 'upload',
+        fetchAlsoSync: false,
         draft: null,
         upload: { kind: 'folder', name: '', template: 'auto', scriptName: 'run.sh', scriptContent: '#!/bin/bash\necho "hello from AtomFlow task"\n', busy: false, error: '', progress: '' },
         customSubmitDlg: { visible: false, node: '', pre: null, command: '', confirm: false, gpuAck: false, submitting: false, out: '', error: '' },
-        remoteFilesDlg: { visible: false, taskName: '', taskUuid: '', path: '', entries: [], selected: {}, rulesText: '', loading: false, error: '', downloading: false, preview: null, ghConfirm: false, publishing: false, out: '', dest: '' },
+        remoteFilesDlg: { visible: false, taskName: '', taskUuid: '', path: '', entries: [], selected: {}, rulesText: '', loading: false, error: '', downloading: false, alsoPush: false, preview: null, ghConfirm: false, publishing: false, out: '', dest: '' },
         _tick: 0, _timer: null, _logTimer: null, _atomRaf: null, _atomResize: null
       };
     },
@@ -1204,8 +1205,34 @@
       },
       doFetch(pkg) {
         if (!pkg) { EP.ElMessage.warning('请选择计算包'); return; }
-        this.confirmThen('将调用 hf.ps1 fetch ' + pkg + '：从超算下载最新报告到本地「计算结果」，不推送到 GitHub，是否继续？', () => {
-          this.runAction('拉取结果 · ' + pkg, () => jpost('/api/actions/fetch', { package: pkg }));
+        const also = !!this.fetchAlsoSync;
+        const msg = also
+          ? '将拉取 ' + pkg + ' 最新报告到本地「计算结果」，随后调用 GitHub 同步归档并将通过检查的报告推送到 GitHub，是否继续？'
+          : '将调用 hf.ps1 fetch ' + pkg + '：从超算下载最新报告到本地「计算结果」，不推送到 GitHub，是否继续？（如需推送，请勾选「拉取后同时推送 GitHub」或使用 SFTP 结果浏览器）';
+        this.confirmThen(msg, async () => {
+          this.actionTitle = '拉取结果 · ' + pkg; this.actionOut = '执行中…'; this.actionBusy = true;
+          try {
+            const r = await jpost('/api/actions/fetch', { package: pkg });
+            let out = (r && (r.out || r.text)) || JSON.stringify(r);
+            if (also && r && r.code === 0) {
+              const sy = await jpost('/api/actions/sync', {});
+              out += ' | [GitHub 同步] ' + ((sy && (sy.out || sy.text)) || JSON.stringify(sy));
+              if (sy && sy.ok === false) EP.ElMessage.warning('拉取完成，但 GitHub 同步失败');
+              else EP.ElMessage.success('拉取并推送到 GitHub 完成');
+            } else if (also) {
+              EP.ElMessage.warning('拉取失败，未执行 GitHub 同步');
+            } else {
+              EP.ElMessage.success('拉取完成（未推送 GitHub）');
+            }
+            this.actionOut = out || '（无输出）';
+          } catch (e) {
+            this.actionOut = '失败: ' + (e.message || e);
+            EP.ElMessage.error('拉取结果失败');
+          } finally {
+            this.actionBusy = false;
+            if (this.page === 'results') this.refresh(false);
+            if (this.page === 'sync') this.refresh(false);
+          }
         });
       },
       doSync() {
@@ -1362,7 +1389,7 @@
       // ---------- SFTP 远程结果文件浏览器 ----------
       async openRemoteFiles(task) {
         if (!task || !task.taskUuid) { EP.ElMessage.info('仅当前个人工作空间的任务支持 SFTP 远程文件浏览'); return; }
-        this.remoteFilesDlg = { visible: true, taskName: task.name, taskUuid: task.taskUuid, path: '', entries: [], selected: {}, rulesText: '', loading: false, error: '', downloading: false, preview: null, ghConfirm: false, publishing: false, out: '', dest: '' };
+        this.remoteFilesDlg = { visible: true, taskName: task.name, taskUuid: task.taskUuid, path: '', entries: [], selected: {}, rulesText: '', loading: false, error: '', downloading: false, alsoPush: false, preview: null, ghConfirm: false, publishing: false, out: '', dest: '' };
         await this.loadRemoteFiles('');
       },
       async loadRemoteFiles(path) {
@@ -1398,8 +1425,9 @@
         try {
           const r = await jpost('/api/results/download', { name: d.taskName, taskUuid: d.taskUuid, paths, rules: d.rulesText ? d.rulesText.split(/[\n,;]+/).map(x => x.trim()).filter(Boolean) : [] });
           if (!r || r.ok === false) { d.error = (r && r.error) || '下载失败'; return; }
-          d.dest = r.destDir; d.out = '已下载到本地：' + r.destDir + '\\n文件数：' + r.fileCount + ' · 总大小：' + this.fmtBytes(r.totalSize) + '\\n（本地下载与 GitHub 上传完全分离）';
+                    d.dest = r.destDir; d.out = '已下载到本地：' + r.destDir + ' ｜ 文件数：' + r.fileCount + ' · 总大小：' + this.fmtBytes(r.totalSize) + (d.alsoPush ? ' ｜ 正在生成 GitHub 上传预览，请核对后确认推送…' : ' ｜ 未勾选推送 GitHub：仅本地下载');
           EP.ElMessage.success('SFTP 本地下载完成：' + r.fileCount + ' 个文件');
+          if (d.alsoPush) { await this.previewGithubPublish(); }
         } catch (e) { d.error = e.message || String(e); }
         finally { d.downloading = false; }
       },
@@ -2010,8 +2038,8 @@
                 <el-button v-if="t.anomaly" size="small" @click="openAnomalyDetail(t)">异常详情</el-button>
                 <el-button size="small" @click="openLog(t)">查看日志</el-button>
                 <el-button size="small" @click="openCurves(t)">查看曲线</el-button>
-                <el-button size="small" v-if="t.workspace && t.taskUuid" @click="openRemoteFiles(t)">浏览结果</el-button>
-                <el-tooltip :disabled="t.report" content="任务尚未生成报告" placement="top">
+                <el-button size="small" type="primary" plain v-if="t.workspace && t.taskUuid" @click="openRemoteFiles(t)">下载 / 推送结果…</el-button>
+                <el-tooltip v-else :disabled="t.report" content="标准计算包任务尚未生成 report.tar.gz" placement="top">
                   <span><el-button size="small" :disabled="!t.report" @click="doFetch(t.name)">下载结果</el-button></span>
                 </el-tooltip>
                 <span style="flex:1"></span>
@@ -2179,17 +2207,18 @@
               <el-button size="small" type="primary" :disabled="!browserTasks.length" @click="openRemoteFiles(browserTasks[0])">打开 SFTP 文件浏览器</el-button>
               <span v-if="!browserTasks.length" class="small muted">当前工作空间暂无可用任务（旧记录请使用下方结果列表与拉取功能）</span>
             </div>
-            <div class="small muted" style="margin-top:6px">通过 SFTP 只读浏览当前个人工作空间任务目录：可多选文件/目录下载到本地；GitHub 上传需单独预览并确认，POTCAR、凭据、密钥等受限制文件自动排除。</div>
+            <div class="small muted" style="margin-top:6px">通过 SFTP 只读浏览当前个人工作空间任务目录：支持任意后缀的输出文件/目录多选下载；勾选“下载后同时推送到 GitHub”可一次完成本地下载并进入 GitHub 上传预览确认；也可仅预览 GitHub 上传。POTCAR、凭据、密钥等受限制文件自动排除，嵌套归档/超 5MiB 文件按安全规则排除。</div>
           </div>
 
           <div class="card">
             <div class="card-head">
               <span class="title">拉取新结果（标准计算包）</span>
-              <span class="hint">下载超算最新 *_report.tar.gz 到本地（不推送）</span>
+              <span class="hint">仅用于标准计算包最新 *_report.tar.gz（不推送）；其他格式输出/自定义任务请用上方 SFTP 结果浏览器</span>
               <span class="spacer"></span>
               <el-select v-model="fetchPkg" placeholder="选择计算包" style="width:220px" size="small">
                 <el-option v-for="p in pkgs" :key="p.name" :label="p.name" :value="p.name"></el-option>
               </el-select>
+              <el-checkbox v-model="fetchAlsoSync" size="small">拉取后同时推送 GitHub</el-checkbox>
               <el-button size="small" type="primary" :disabled="!fetchPkg || actionBusy" @click="doFetch(fetchPkg)">拉取结果</el-button>
             </div>
             <div v-if="actionOut">
@@ -2878,8 +2907,9 @@
     <div class="remote-summary">
       <span>已选择 <b>{{ remoteSelectedCount }}</b> 项 · 大小合计 <b>{{ fmtBytes(remoteSelectedSize) }}</b></span>
       <span class="spacer" style="flex:1"></span>
+      <el-checkbox v-model="remoteFilesDlg.alsoPush" size="small">下载后同时推送到 GitHub（可选，仍需预览确认）</el-checkbox>
       <el-button size="small" type="primary" :loading="remoteFilesDlg.downloading" :disabled="!remoteSelectedCount" @click="downloadRemoteSelected()">下载所选到本地（SFTP）</el-button>
-      <el-button size="small" :disabled="!remoteSelectedCount" @click="previewGithubPublish()">GitHub 上传预览（可选）</el-button>
+      <el-button size="small" :disabled="!remoteSelectedCount" @click="previewGithubPublish()">仅预览 GitHub 上传（不下载）</el-button>
     </div>
     <div v-if="remoteFilesDlg.dest" class="small" style="margin-top:6px;color:#34d399">本地保存目录：<span class="mono-path">{{ remoteFilesDlg.dest }}</span></div>
     <div v-if="remoteFilesDlg.preview" class="gh-preview-box">
