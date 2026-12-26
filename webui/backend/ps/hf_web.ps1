@@ -316,10 +316,50 @@ PYEOF
         try { return ($txt | ConvertFrom-Json) } catch { throw '工作空间参数 JSON 无效' }
     }
 
-    function Invoke-WsGitFetch {
-        $spec = 'refs/heads/' + $Cfg.branch + ':refs/remotes/origin/' + $Cfg.branch
-        & git -C $Cfg.repoDir fetch origin $spec 2>$null | Out-Null
-        return ($LASTEXITCODE -eq 0)
+    function Invoke-WsGitFetch([int]$TimeoutMs = 15000) {
+        $branch = [string]$Cfg.branch
+        if (-not $branch -or $branch -match '[\s"\\]') { return $false }
+        $spec = 'refs/heads/' + $branch + ':refs/remotes/origin/' + $branch
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = 'git'
+        $psi.WorkingDirectory = [string]$Cfg.repoDir
+        $psi.Arguments = 'fetch --quiet --no-recurse-submodules origin "' + $spec + '"'
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.EnvironmentVariables['GIT_TERMINAL_PROMPT'] = '0'
+        $psi.EnvironmentVariables['GCM_INTERACTIVE'] = 'Never'
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $proc = $null
+        try {
+            $proc = [Diagnostics.Process]::Start($psi)
+            # Drain both pipes concurrently. Never wait indefinitely for a helper to close them.
+            $null = $proc.StandardError.ReadToEndAsync()
+            $null = $proc.StandardOutput.ReadToEndAsync()
+            if ($proc.WaitForExit($TimeoutMs)) { return ($proc.ExitCode -eq 0) }
+            if (-not $proc.HasExited) {
+                if ($env:OS -eq 'Windows_NT') {
+                    # Windows PowerShell 5.1 lacks Kill(entireProcessTree).
+                    $kill = New-Object Diagnostics.ProcessStartInfo
+                    $kill.FileName = Join-Path $env:SystemRoot 'System32/taskkill.exe'
+                    $kill.Arguments = '/T /F /PID ' + $proc.Id
+                    $kill.UseShellExecute = $false
+                    $kill.CreateNoWindow = $true
+                    $kill.RedirectStandardOutput = $true
+                    $kill.RedirectStandardError = $true
+                    $stopper = [Diagnostics.Process]::Start($kill)
+                    try { $null = $stopper.WaitForExit(2000) } finally { $stopper.Dispose() }
+                } else { $proc.Kill($true) }
+            }
+            return $false
+        } catch {
+            return $false
+        } finally {
+            if ($proc) {
+                try { if (-not $proc.HasExited) { $proc.Kill() } } catch { }
+                $proc.Dispose()
+            }
+        }
     }
     function Get-WsRepoZips {
         $out = & git -C $Cfg.repoDir -c core.quotepath=false ls-tree -r -l ('origin/' + $Cfg.branch) '--' scripts 2>$null
@@ -592,12 +632,16 @@ rm -rf "$T"
             $gitCan = $hasGit -and $repoDir -and (Test-Path $repoDir) -and [string]$Cfg.repo
             $fetchOut = ''; $fetchOk = $false; $commit = ''; $date = ''; $tree = @()
             if ($gitCan) {
-                $refspec = 'refs/heads/' + $branch + ':refs/remotes/origin/' + $branch
-                try { $fetchOut = (& git -C $repoDir fetch origin $refspec 2>&1 | Out-String) } catch { $fetchOut = [string]$_ }
-                $fetchOk = ($LASTEXITCODE -eq 0)
-                $commit = (& git -C $repoDir rev-parse ('origin/' + $branch) 2>$null | Out-String).Trim()
-                $date = (& git -C $repoDir log -1 '--format=%ci' ('origin/' + $branch) 2>$null | Out-String).Trim()
-                $tree = & git -C $repoDir -c core.quotepath=false ls-tree -r -l ('origin/' + $branch) '--' scripts 2>$null
+                $fetchOk = Invoke-WsGitFetch
+                if (-not $fetchOk) { $fetchOut = 'Git 同步失败或超时（限时 15 秒），仅显示本地缓存，可能不是最新版。' }
+                $cached = & git -C $repoDir rev-parse --verify --quiet ('origin/' + $branch + '^{commit}')
+                if ($LASTEXITCODE -ne 0 -or -not $cached) {
+                    $fetchOut = 'Git 同步失败，未找到该分支的本地缓存，请检查网络和仓库配置。'
+                } else {
+                    $commit = (& git -C $repoDir rev-parse ('origin/' + $branch) 2>$null | Out-String).Trim()
+                    $date = (& git -C $repoDir log -1 '--format=%ci' ('origin/' + $branch) 2>$null | Out-String).Trim()
+                    $tree = & git -C $repoDir -c core.quotepath=false ls-tree -r -l ('origin/' + $branch) '--' scripts 2>$null
+                }
             } else {
                 $fetchOut = 'GitHub 为可选项：当前未配置仓库/分支或未安装 Git。标准计算包不可用，但本地上传、模板和 SFTP 结果下载不需要 Git。'
             }
@@ -868,8 +912,14 @@ echo '[incoming]'; ls -1t '{{BASE}}/{{INC}}' 2>/dev/null | head -30
             $remoteTaskDir = ''
             $taskUuid = ''
             try {
-                if (-not (Invoke-WsGitFetch)) { Write-WebLog 'ws_submit: git fetch 失败，尝试使用本地缓存' }
+                $fetchOk = Invoke-WsGitFetch
+                if (-not $fetchOk) {
+                    Write-WebLog 'ws_submit: git fetch 失败或超时，尝试使用本地缓存'
+                    $cached = & git -C $Cfg.repoDir rev-parse --verify --quiet ('origin/' + $Cfg.branch + '^{commit}')
+                    if ($LASTEXITCODE -ne 0 -or -not $cached) { throw 'Git 同步失败且分支无本地缓存，未上传计算包' }
+                }
                 $z = Resolve-WsPackageZip $pkg
+                if (-not $z -and -not $fetchOk) { throw ('Git 同步失败，缓存中找不到计算包，未上传：' + $pkg) }
                 if (-not $z) { throw ('GitHub scripts/ 下没有该计算包: ' + $pkg) }
                 $tmpZip = Join-Path ([IO.Path]::GetTempPath()) ('atomflow_ws_' + [guid]::NewGuid().ToString('N') + '.zip')
                 if ((Export-WsGitBlob $z.Path $tmpZip) -ne 0) { throw '计算包导出失败' }
@@ -915,6 +965,7 @@ echo '[incoming]'; ls -1t '{{BASE}}/{{INC}}' 2>/dev/null | head -30
                           pid = $pidv; processStartTime = $st; cwd = $cwd; status = $(if ($pidv) { 'running' } else { 'submitted' }) }
                 $fr = Parse-WsBlock ([string](Invoke-RemoteWs 'finalize_submit' ($fp | ConvertTo-Json -Compress -Depth 6)).Out)
                 if (-not $fr -or -not $fr.ok) { throw ('写入任务元数据失败: ' + $(if ($fr) { [string]$fr.error } else { '无输出' })) }
+                if (-not $fetchOk) { $lout = "Git 同步失败或超时，已使用本地缓存提交（$cached）。" + [Environment]::NewLine + $lout }
                 Emit @{ ok = $true; data = @{ ok = $true; taskUuid = $taskUuid; taskDir = $remoteTaskDir; pid = $pidv;
                     processStartTime = $st; cwd = $cwd; launched = [bool]$pidv; out = $lout; meta = $fr.meta } }
             } catch {
