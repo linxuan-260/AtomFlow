@@ -109,6 +109,7 @@
               sharedAccountWarning: '', deleteEnabled: false, terminateEnabled: false, note: '' },
         wsWizard: { visible: false, mode: 'first', nickname: '', identifier: '', personalDir: '', localResultDir: '',
                     relink: false, needsRelink: false, existing: null, saving: false, error: '' },
+        sftp: {visible:false, busy:false, input:'', path:'', parent:'', entries:[], notice:'', error:''},
         wsBrowser: { visible: false, path: '', parent: '', entries: [], roots: [], loading: false, error: '', newName: '' },
         localBrowser: { visible: false, path: '', parent: '', roots: [], entries: [], loading: false, error: '' },
         wsScopeOnly: true,
@@ -265,8 +266,57 @@
       }
     },
     methods: {
+      async manageRemote(op, arg) {
+        const f = this.sftp;
+        if (f.busy) return;
+        const call = (action, body) => api('/api/files/' + action, {
+          method: 'POST', headers: {'Content-Type':'application/json','X-AtomFlow-Files':'1'},
+          body: JSON.stringify(body)
+        });
+        f.busy = true;
+        f.error = ''; f.notice = '';
+        try {
+          let path = f.path;
+          if (op === 'open') {
+            f.visible = true;
+            f.path = f.input = path = '';
+            f.entries = [];
+          } else if (op === 'list') {
+            path = arg;
+          } else if (op === 'download') {
+            if (!window.confirm('下载到本机 Downloads/AtomFlow？文件夹将递归下载。\\n' + arg)) return;
+            const result = await call(op, {path, name:arg});
+            f.notice = '已下载至 ' + result.destDir;
+            return;
+          } else if (op === 'upload') {
+            const file = arg.files[0];
+            arg.value = '';
+            if (!file) return;
+            if (file.size > 16 * 1024 * 1024) throw Error('单文件上传上限为 16 MiB');
+            if (f.entries.some(e => e.name === file.name)) throw Error('已有同名文件，请先在本地改名');
+            if (!window.confirm('仅上传，不执行。确认目标目录属于你本人：\\n' + path + '/' + file.name)) return;
+            const data = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result.split(',')[1]);
+              reader.onerror = () => reject(Error('无法读取文件'));
+              reader.readAsDataURL(file);
+            });
+            if (!f.visible) return;
+            await call(op, {path, name:file.name, data});
+            f.notice = '已上传 ' + file.name;
+          }
+          const result = await call('list', {path});
+          f.path = f.input = result.path;
+          f.parent = result.parent;
+          f.entries = result.entries;
+        } catch (err) {
+          f.input = f.path;
+          f.error = err.message;
+        } finally { f.busy = false; }
+      },
       // ---------- auth / login / servers ----------
       resetMainData() {
+        this.sftp.visible = false;
         this.ov = null;
         this.nodeData = { nodes: [], disks: [], generated_at: null };
         this.taskData = []; this.pkgData = null; this.resultsData = null; this.historyData = null;
@@ -1803,6 +1853,7 @@
         <span v-if="isMock" class="top-pill mock">模拟模式</span>
         <span class="top-pill"><span class="live-dot" :class="{off: !autoRefresh}"></span>自动刷新 {{ refreshSec }}s</span>
         <span>更新于 {{ lastUpdateText }}</span>
+        <el-button size="small" :disabled="sftp.busy" @click="manageRemote('open')">远程文件</el-button>
         <div class="icon-btn" title="手动刷新" @click="refresh(true)">⟳</div>
         <div class="icon-btn" :title="dark ? '切换浅色模式' : '切换深色模式'" @click="toggleTheme">{{ dark ? '☾' : '☀' }}</div>
       </div>
@@ -2911,6 +2962,34 @@
   </el-dialog>
 
   <!-- ============ SFTP 远程结果文件浏览器 ============ -->
+  <el-dialog v-model="sftp.visible" title="远程文件 · SFTP" width="88%" top="6vh" append-to-body destroy-on-close :close-on-click-modal="false">
+    <div style="display:flex;gap:8px;margin-bottom:12px">
+      <el-button :disabled="sftp.busy" @click="manageRemote('list','')">起始目录</el-button>
+      <el-button :disabled="sftp.busy || !sftp.path || sftp.path==='/'" @click="manageRemote('list',sftp.parent)">上一级</el-button>
+      <el-input v-model="sftp.input" :disabled="sftp.busy" placeholder="输入远程绝对目录，回车打开" @keyup.enter="manageRemote('list',sftp.input)" />
+      <el-button :disabled="sftp.busy" @click="manageRemote('list',sftp.input)">打开 / 刷新</el-button>
+    </div>
+    <div class="small" style="margin-bottom:10px;overflow-wrap:anywhere">当前目录：{{ sftp.path || '未打开' }} · 共享账号下请只操作自己的文件</div>
+    <el-table :data="sftp.entries" height="46vh" v-loading="sftp.busy" empty-text="暂无可显示的文件">
+      <el-table-column label="名称" min-width="220">
+        <template #default="{row}">
+          <el-button v-if="row.type==='dir'" link type="primary" :disabled="sftp.busy" @click="manageRemote('list',(sftp.path==='/'?'':sftp.path)+'/'+row.name)">📁 {{ row.name }}</el-button>
+          <span v-else>{{ row.name }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="大小（字节）" width="145"><template #default="{row}">{{ row.type==='dir'?'—':Number(row.size).toLocaleString() }}</template></el-table-column>
+      <el-table-column prop="mtime" label="修改时间" width="180" />
+      <el-table-column width="90"><template #default="{row}"><el-button link type="primary" :disabled="sftp.busy" @click="manageRemote('download',row.name)">下载</el-button></template></el-table-column>
+    </el-table>
+    <p v-if="sftp.notice" style="user-select:text;overflow-wrap:anywhere">{{ sftp.notice }}</p>
+    <el-alert v-if="sftp.error" :title="sftp.error" type="error" :closable="false" />
+    <template #footer>
+      <span class="small muted">单文件 ≤ 16 MiB · 不覆盖同名文件 · 不自动运行　</span>
+      <input ref="sftpPicker" type="file" hidden @change="manageRemote('upload',$event.target)" />
+      <el-button type="primary" :disabled="!sftp.path || sftp.busy || sftp.input!==sftp.path" @click="$refs.sftpPicker.click()">上传文件</el-button>
+    </template>
+  </el-dialog>
+
   <el-dialog v-model="remoteFilesDlg.visible" :title="'SFTP 远程文件浏览器 · ' + remoteFilesDlg.taskName" width="92%" top="4vh" destroy-on-close append-to-body>
     <div class="card-head" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
       <span class="chip">任务 UUID {{ String(remoteFilesDlg.taskUuid).slice(0, 8) }}…</span>

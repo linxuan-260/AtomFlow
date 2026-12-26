@@ -190,13 +190,13 @@ try {
         }
         return $list
     }
-    function Send-FileToServer([string]$local, [string]$remote) {
+    function Send-FileToServer([string]$local, [string]$remote, [bool]$overwrite = $true) {
         if (-not (Test-Path -LiteralPath $local -PathType Leaf)) { throw '本地上传包不存在' }
         $auth = Get-SftpAuth
         if ($auth.jump) {
-            $ok = [HfSsh]::UploadJump([string]$Srv.host, [int]$Srv.port, [string]$Srv.user, $auth.pwd, $auth.fp, $JumpHost, $JumpPort, $JumpUser, $auth.jpwd, $auth.jfp, $local, $remote)
+            $ok = [HfSsh]::UploadJump([string]$Srv.host, [int]$Srv.port, [string]$Srv.user, $auth.pwd, $auth.fp, $JumpHost, $JumpPort, $JumpUser, $auth.jpwd, $auth.jfp, $local, $remote, $overwrite)
         } else {
-            $ok = [HfSsh]::Upload([string]$Srv.host, [int]$Srv.port, [string]$Srv.user, $auth.pwd, $auth.fp, $local, $remote)
+            $ok = [HfSsh]::Upload([string]$Srv.host, [int]$Srv.port, [string]$Srv.user, $auth.pwd, $auth.fp, $local, $remote, $overwrite)
         }
         if (-not $ok) { throw 'SFTP 计算包上传失败，请核对主机指纹、连接及目录写入权限' }
     }
@@ -672,6 +672,14 @@ echo '[incoming]'; ls -1t '{{BASE}}/{{INC}}' 2>/dev/null | head -30
             Emit @{ ok = ($r.code -eq 0); data = @{ code = $r.code; out = $r.out }; error = $(if ($r.code -ne 0) { $r.out.Trim() } else { $null }) }
         }
 
+        'files_put' {
+            $p = Get-WsPayload
+            $target = [string]$p.remote
+            if (-not $target.StartsWith('/') -or $target -match '(^|/)\.\.(/|$)') { throw '目标路径不合法' }
+            Send-FileToServer ([string]$p.local) $target $false
+            Emit @{ ok = $true; data = @{ ok = $true } }
+        }
+
         'ws_list' {
             $p = Get-WsPayload
             $taskDir = [string]$p.taskDir
@@ -680,6 +688,7 @@ echo '[incoming]'; ls -1t '{{BASE}}/{{INC}}' 2>/dev/null | head -30
             if ($rel) { [void](Test-SafeRel $rel) }
             $auth = Get-SftpAuth
             $remote = $taskDir.TrimEnd('/')
+            if (-not $remote -and -not $rel) { $remote = '/' }
             if ($rel) { $remote = $remote + '/' + $rel }
             $entries = @(Get-SftpEntries $remote $auth)
             $singleFile = $false

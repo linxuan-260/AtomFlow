@@ -67,6 +67,11 @@ public static class HfSsh
 
     public static bool Upload(string host, int port, string user, string pwd, string expect, string local, string remote)
     {
+        return Upload(host, port, user, pwd, expect, local, remote, true);
+    }
+
+    public static bool Upload(string host, int port, string user, string pwd, string expect, string local, string remote, bool overwrite)
+    {
         var ci = new ConnectionInfo(host, port, user, new PasswordAuthenticationMethod(user, pwd));
         using (var c = new SftpClient(ci))
         {
@@ -79,7 +84,7 @@ public static class HfSsh
             };
             c.Connect();
             if (!ok) { c.Disconnect(); return false; }
-            using (var fs = File.OpenRead(local)) { c.UploadFile(fs, remote, true); }
+            using (var fs = File.OpenRead(local)) { c.UploadFile(fs, remote, overwrite); }
             c.Disconnect();
             return true;
         }
@@ -229,6 +234,13 @@ public static class HfSsh
                                   string jHost, int jPort, string jUser, string jPwd, string jExpect,
                                   string local, string remote)
     {
+        return UploadJump(host, port, user, pwd, expect, jHost, jPort, jUser, jPwd, jExpect, local, remote, true);
+    }
+
+    public static bool UploadJump(string host, int port, string user, string pwd, string expect,
+                                  string jHost, int jPort, string jUser, string jPwd, string jExpect,
+                                  string local, string remote, bool overwrite)
+    {
         string jfp = null; bool jok = false;
         var jci = new ConnectionInfo(jHost, jPort, jUser, new PasswordAuthenticationMethod(jUser, jPwd));
         using (var jc = new SshClient(jci))
@@ -257,7 +269,7 @@ public static class HfSsh
                     };
                     try { sc.Connect(); } catch { return false; }
                     if (!ok) { try { sc.Disconnect(); } catch { } return false; }
-                    using (var fs = File.OpenRead(local)) { sc.UploadFile(fs, remote, true); }
+                    using (var fs = File.OpenRead(local)) { sc.UploadFile(fs, remote, overwrite); }
                     sc.Disconnect();
                     return true;
                 }
@@ -339,6 +351,7 @@ public static class HfSsh
             }
             foreach (var f in c.ListDirectory(remotePath))
             {
+                if (f.Name.Contains("\n") || f.Name.Contains("\r")) continue;
                 if (f.Name == "." || f.Name == "..") continue;
                 sb.Append(FmtEntry(f) + "\n");
             }

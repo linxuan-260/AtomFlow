@@ -308,6 +308,63 @@ def api_workspace_state():
     return workspace.state(_svc())
 
 
+def _file_action(action, **payload):
+    return ps_bridge.run_ps(action, timeout=1800 if action == 'ws_download' else 150,
+                            extra_env={'HF_WS_PAYLOAD_B64': workspace._b64_json(payload)})
+
+
+@app.post('/api/files/{operation}')
+def manage_files(operation: str, body: dict, request: Request):
+    import base64
+    import posixpath
+    import tempfile
+
+    if request.headers.get('x-atomflow-files') != '1':
+        raise HTTPException(403, '请从远程文件窗口操作')
+    svc = _svc()
+    if auth.get_auth().offline or getattr(svc, 'mock', False):
+        raise HTTPException(403, '请连接真实服务器后操作')
+    path = body.get('path')
+    if not path and operation == 'list':
+        path = workspace.browse_remote(svc).get('path')
+    if (not isinstance(path, str) or not path.startswith('/') or '..' in path.split('/')
+            or any(ord(c) < 32 for c in path)):
+        raise HTTPException(400, '请输入远程绝对目录')
+    path = posixpath.normpath('/' + path.lstrip('/'))
+    if operation == 'list':
+        result = _file_action('ws_list', taskDir=path, relPath='')
+        entries = result.get('entries') or []
+        if any(e.get('single') for e in entries):
+            raise HTTPException(400, '请输入目录路径')
+        return {'path': path, 'parent': posixpath.dirname(path),
+                'entries': sorted(entries, key=lambda e: (e['type'] != 'dir', e['name'].casefold()))}
+
+    name = body.get('name')
+    if (not isinstance(name, str) or not name or name in ('.', '..')
+            or any(ord(c) < 32 or c in '/\\:' for c in name)):
+        raise HTTPException(400, '文件名无效')
+    if operation == 'download':
+        root = Path.home() / 'Downloads' / 'AtomFlow'
+        root.mkdir(parents=True, exist_ok=True)
+        dest = tempfile.mkdtemp(dir=str(root), prefix='transfer-')
+        return _file_action('ws_download', taskDir=path, files=[name], destDir=dest)
+    if operation != 'upload':
+        raise HTTPException(404, '未知操作')
+    try:
+        data = base64.b64decode(body.get('data'), validate=True)
+    except (TypeError, ValueError):
+        raise HTTPException(400, '文件内容无效')
+    if len(data) > 16 * 1024 * 1024:
+        raise HTTPException(413, '单文件上传上限为 16 MiB')
+    with tempfile.TemporaryDirectory() as temp:
+        local = Path(temp) / 'payload.bin'
+        local.write_bytes(data)
+        try:
+            return _file_action('files_put', local=str(local), remote=posixpath.join(path, name))
+        except ps_bridge.PsError as exc:
+            raise HTTPException(409, '上传未确认，请刷新检查同名文件、目录权限和连接。' + str(exc)) from exc
+
+
 @app.post('/api/workspace/browse')
 def api_workspace_browse(body: dict):
     try:
