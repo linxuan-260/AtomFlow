@@ -84,8 +84,12 @@ public static class HfSsh
             };
             c.Connect();
             if (!ok) { c.Disconnect(); return false; }
-            using (var fs = File.OpenRead(local)) { c.UploadFile(fs, remote, overwrite); }
-            c.Disconnect();
+            try
+            {
+                if (!overwrite && c.Exists(remote)) { try { c.Disconnect(); } catch { } return false; }
+                using (var fs = File.OpenRead(local)) { c.UploadFile(fs, remote, overwrite); }
+            }
+            finally { try { c.Disconnect(); } catch { } }
             return true;
         }
     }
@@ -269,8 +273,12 @@ public static class HfSsh
                     };
                     try { sc.Connect(); } catch { return false; }
                     if (!ok) { try { sc.Disconnect(); } catch { } return false; }
-                    using (var fs = File.OpenRead(local)) { sc.UploadFile(fs, remote, overwrite); }
-                    sc.Disconnect();
+                    try
+                    {
+                        if (!overwrite && sc.Exists(remote)) { try { sc.Disconnect(); } catch { } return false; }
+                        using (var fs = File.OpenRead(local)) { sc.UploadFile(fs, remote, overwrite); }
+                    }
+                    finally { try { sc.Disconnect(); } catch { } }
                     return true;
                 }
             }
@@ -323,12 +331,17 @@ public static class HfSsh
 
 
     // ================= SFTP 远程文件浏览器（只读列表） =================
+    private static string SafeName(string name)
+    {
+        return (name ?? "").Replace("|", "_").Replace("\r", "").Replace("\n", "");
+    }
+
     private static string FmtEntry(ISftpFile f)
     {
         string t = f.IsDirectory ? "D" : (f.IsSymbolicLink ? "L" : "F");
         long size = 0; try { size = f.Length; } catch { }
         string mt = ""; try { mt = f.LastWriteTimeUtc.ToString("o"); } catch { }
-        string nm = (f.Name ?? "").Replace("|", "_").Replace("\r", "").Replace("\n", "");
+        string nm = SafeName(f.Name);
         return t + "|" + size + "|" + mt + "|" + nm;
     }
 
@@ -346,7 +359,7 @@ public static class HfSsh
                 if (k >= 0) nm = nm.Substring(k + 1);
                 long sz = 0; try { sz = attr.Size; } catch { }
                 string mt = ""; try { mt = attr.LastWriteTimeUtc.ToString("o"); } catch { }
-                sb.Append("S|" + sz + "|" + mt + "|" + nm + "\n");
+                sb.Append("S|" + sz + "|" + mt + "|" + SafeName(nm) + "\n");
                 return sb.ToString();
             }
             foreach (var f in c.ListDirectory(remotePath))

@@ -1853,7 +1853,7 @@
         <span v-if="isMock" class="top-pill mock">模拟模式</span>
         <span class="top-pill"><span class="live-dot" :class="{off: !autoRefresh}"></span>自动刷新 {{ refreshSec }}s</span>
         <span>更新于 {{ lastUpdateText }}</span>
-        <el-button size="small" :disabled="sftp.busy" @click="manageRemote('open')">远程文件</el-button>
+        <el-button size="small" :disabled="sftp.busy || isOffline" @click="manageRemote('open')">远程文件</el-button>
         <div class="icon-btn" title="手动刷新" @click="refresh(true)">⟳</div>
         <div class="icon-btn" :title="dark ? '切换浅色模式' : '切换深色模式'" @click="toggleTheme">{{ dark ? '☾' : '☀' }}</div>
       </div>

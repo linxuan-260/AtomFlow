@@ -194,9 +194,17 @@ try {
         if (-not (Test-Path -LiteralPath $local -PathType Leaf)) { throw '本地上传包不存在' }
         $auth = Get-SftpAuth
         if ($auth.jump) {
-            $ok = [HfSsh]::UploadJump([string]$Srv.host, [int]$Srv.port, [string]$Srv.user, $auth.pwd, $auth.fp, $JumpHost, $JumpPort, $JumpUser, $auth.jpwd, $auth.jfp, $local, $remote, $overwrite)
+            if ($overwrite) {
+                $ok = [HfSsh]::UploadJump([string]$Srv.host, [int]$Srv.port, [string]$Srv.user, $auth.pwd, $auth.fp, $JumpHost, $JumpPort, $JumpUser, $auth.jpwd, $auth.jfp, $local, $remote)
+            } else {
+                $ok = [HfSsh]::UploadJump([string]$Srv.host, [int]$Srv.port, [string]$Srv.user, $auth.pwd, $auth.fp, $JumpHost, $JumpPort, $JumpUser, $auth.jpwd, $auth.jfp, $local, $remote, $false)
+            }
         } else {
-            $ok = [HfSsh]::Upload([string]$Srv.host, [int]$Srv.port, [string]$Srv.user, $auth.pwd, $auth.fp, $local, $remote, $overwrite)
+            if ($overwrite) {
+                $ok = [HfSsh]::Upload([string]$Srv.host, [int]$Srv.port, [string]$Srv.user, $auth.pwd, $auth.fp, $local, $remote)
+            } else {
+                $ok = [HfSsh]::Upload([string]$Srv.host, [int]$Srv.port, [string]$Srv.user, $auth.pwd, $auth.fp, $local, $remote, $false)
+            }
         }
         if (-not $ok) { throw 'SFTP 计算包上传失败，请核对主机指纹、连接及目录写入权限' }
     }
@@ -211,7 +219,12 @@ try {
         if (-not $ok) { throw ('SFTP 下载失败: ' + $remote) }
     }
     function Test-SafeRel([string]$rel) {
-        if ($rel -match '\\' -or $rel -match '(^|/)\.\.(/|$)' -or $rel.StartsWith('/') -or $rel -match ':') { throw ('路径不合法: ' + $rel) }
+        if (-not $rel -or $rel -match '\\' -or $rel -match '(^|/)\.\.(/|$)' -or $rel.StartsWith('/') -or $rel -match ':') { throw ('路径不合法: ' + $rel) }
+        foreach ($seg in @($rel -split '/')) {
+            if (-not $seg -or $seg -eq '.' -or $seg -eq '..') { throw ('路径不合法: ' + $rel) }
+            if ($seg -match '[<>"|?*\x00-\x1f]' -or $seg.EndsWith('.') -or $seg.EndsWith(' ')) { throw ('文件名不符合 Windows 保存规则: ' + $rel) }
+            if ($seg -match '^(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$') { throw ('文件名不符合 Windows 保存规则: ' + $rel) }
+        }
         return $true
     }
     function Expand-SftpTaskFiles([string]$taskDir, [string]$rel, $auth, [System.Collections.ArrayList]$out) {
@@ -675,7 +688,8 @@ echo '[incoming]'; ls -1t '{{BASE}}/{{INC}}' 2>/dev/null | head -30
         'files_put' {
             $p = Get-WsPayload
             $target = [string]$p.remote
-            if (-not $target.StartsWith('/') -or $target -match '(^|/)\.\.(/|$)') { throw '目标路径不合法' }
+            if (-not $target -or -not $target.StartsWith('/') -or $target.EndsWith('/') -or
+                $target -match '(^|/)\.\.(/|$)' -or $target -match '[\\\x00-\x1f]') { throw '目标路径不合法' }
             Send-FileToServer ([string]$p.local) $target $false
             Emit @{ ok = $true; data = @{ ok = $true } }
         }

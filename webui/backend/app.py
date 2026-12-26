@@ -313,10 +313,25 @@ def _file_action(action, **payload):
                             extra_env={'HF_WS_PAYLOAD_B64': workspace._b64_json(payload)})
 
 
+def _valid_remote_file_name(name):
+    """远程条目名校验；同时拒绝 Windows 无法安全保存的名字、保留设备名与控制字符。"""
+    if not isinstance(name, str) or not name or len(name) > 255 or name in ('.', '..'):
+        return False
+    if any(ord(c) < 32 or c in '/\\:*?"<>|' for c in name):
+        return False
+    if name.endswith(' ') or name.endswith('.'):
+        return False
+    stem = name.split('.')[0].upper()
+    if stem in ('CON', 'PRN', 'AUX', 'NUL') or (len(stem) == 4 and stem[:3] in ('COM', 'LPT') and stem[3] in '123456789'):
+        return False
+    return True
+
+
 @app.post('/api/files/{operation}')
 def manage_files(operation: str, body: dict, request: Request):
     import base64
     import posixpath
+    import shutil
     import tempfile
 
     if request.headers.get('x-atomflow-files') != '1':
@@ -326,7 +341,11 @@ def manage_files(operation: str, body: dict, request: Request):
         raise HTTPException(403, '请连接真实服务器后操作')
     path = body.get('path')
     if not path and operation == 'list':
-        path = workspace.browse_remote(svc).get('path')
+        try:
+            path = workspace.browse_remote(svc).get('path')
+        except Exception:
+            # 未配置工作空间或工作空间路径不可用时，独立文件管理器仍可从根目录开始。
+            path = '/'
     if (not isinstance(path, str) or not path.startswith('/') or '..' in path.split('/')
             or any(ord(c) < 32 for c in path)):
         raise HTTPException(400, '请输入远程绝对目录')
@@ -340,14 +359,20 @@ def manage_files(operation: str, body: dict, request: Request):
                 'entries': sorted(entries, key=lambda e: (e['type'] != 'dir', e['name'].casefold()))}
 
     name = body.get('name')
-    if (not isinstance(name, str) or not name or name in ('.', '..')
-            or any(ord(c) < 32 or c in '/\\:' for c in name)):
-        raise HTTPException(400, '文件名无效')
+    if not _valid_remote_file_name(name):
+        raise HTTPException(400, '文件名无效（不支持路径分隔符、Windows 非法字符或保留设备名）')
     if operation == 'download':
         root = Path.home() / 'Downloads' / 'AtomFlow'
         root.mkdir(parents=True, exist_ok=True)
         dest = tempfile.mkdtemp(dir=str(root), prefix='transfer-')
-        return _file_action('ws_download', taskDir=path, files=[name], destDir=dest)
+        try:
+            return _file_action('ws_download', taskDir=path, files=[name], destDir=dest)
+        except Exception:
+            try:
+                shutil.rmtree(dest)
+            except Exception:
+                pass
+            raise
     if operation != 'upload':
         raise HTTPException(404, '未知操作')
     try:
