@@ -520,8 +520,8 @@ def set_settings(patch: dict):
 # --------------------------------------------------------------------------
 
 @app.get('/api/nodes')
-def api_nodes():
-    return _svc().nodes()
+def api_nodes(force: int = 0):
+    return _svc().nodes(force=bool(force))
 
 
 @app.get('/api/nodes/{node}/top')
@@ -553,10 +553,10 @@ def api_gpu():
 
 
 @app.get('/api/overview')
-def api_overview():
+def api_overview(force: int = 0):
     svc = _svc()
-    nd = svc.nodes()
-    tasks = svc.tasks()
+    nd = svc.nodes(force=bool(force))
+    tasks = svc.tasks(force=bool(force))
     info = svc.info()
     nodes = nd.get('nodes', [])
     online = [n for n in nodes if n.get('online')]
