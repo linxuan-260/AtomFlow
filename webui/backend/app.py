@@ -327,6 +327,66 @@ def _valid_remote_file_name(name):
     return True
 
 
+# One-use previews bind the exact invocation to the current server profile.
+import secrets
+import shlex
+import threading
+
+_script_previews = {}
+_script_lock = threading.Lock()
+
+
+def _script_request(svc, operation, path, name, body):
+    import re
+    node = body.get('node')
+    info = svc.info()
+    if (not isinstance(node, str) or not re.fullmatch(r'node\d{2,3}', node)
+            or node == info.get('auth', {}).get('host')
+            or node not in info.get('config', {}).get('allowedNodes', [])):
+        raise HTTPException(400, '请选择白名单内的计算节点')
+    cwd = 'cd -- ' + shlex.quote(path) + ' || exit 1\n'
+    if operation == 'log':
+        if not re.fullmatch(r'atomflow-[a-f0-9]{24}\.log', name):
+            raise HTTPException(400, '请选择脚本运行日志')
+        script = cwd + f'test -f {name} && test ! -L {name} && tail -c 8192 -- {name}'
+    else:
+        args = body.get('args', [])
+        if (not name.endswith('.py') or not isinstance(args, list) or len(args) > 64
+                or any(not isinstance(a, str) or not a or any(ord(c) < 32 for c in a) for a in args)
+                or len(str(args).encode()) + len(path.encode()) > 4096):
+            raise HTTPException(400, '仅支持 .py 文件和每行一个的普通参数')
+        command = shlex.join(['python3', '-u', './' + name, *args])
+        key = (auth.get_auth().profile_id, node, path, command)
+        now = time.monotonic()
+        with _script_lock:
+            for token in list(_script_previews):
+                if _script_previews[token][0] <= now:
+                    del _script_previews[token]
+            if operation == 'preview':
+                if len(_script_previews) >= 64:
+                    raise HTTPException(429, '请稍后重试')
+                token = secrets.token_hex(16)
+                log = 'atomflow-' + secrets.token_hex(12) + '.log'
+                _script_previews[token] = (now + 120, key, log)
+                return dict(token=token, command=command, log=log)
+            entry = _script_previews.pop(str(body.get('token')), None)
+            if not entry or entry[1] != key or body.get('confirm') is not True:
+                raise HTTPException(409, '确认已失效，请重新预览')
+            log = entry[2]
+        target = shlex.quote('./' + name)
+        worker = command + '\nrc=$?\nprintf "\\n[AtomFlow] exit=%s\\n" "$rc"\nexit "$rc"'
+        script = cwd + f"""umask 077
+set -C
+test -f {target} && test ! -L {target} && test -r {target} || exit 2
+command -v python3 >/dev/null && command -v nohup >/dev/null || exit 3
+exec 3>{log} || exit 4
+CUDA_VISIBLE_DEVICES='' nohup bash -c {shlex.quote(worker)} </dev/null >&3 2>&1 3>&- &
+echo PID=$!
+"""
+    return ps_bridge.run_ps('files_python', node=node, timeout=60,
+                            extra_env={'HF_WS_PAYLOAD_B64': workspace._b64_json({'script': script})})
+
+
 @app.post('/api/files/{operation}')
 def manage_files(operation: str, body: dict, request: Request):
     import base64
@@ -361,6 +421,8 @@ def manage_files(operation: str, body: dict, request: Request):
     name = body.get('name')
     if not _valid_remote_file_name(name):
         raise HTTPException(400, '文件名无效（不支持路径分隔符、Windows 非法字符或保留设备名）')
+    if operation in ('preview', 'run', 'log'):
+        return _script_request(svc, operation, path, name, body)
     if operation == 'download':
         root = Path.home() / 'Downloads' / 'AtomFlow'
         root.mkdir(parents=True, exist_ok=True)

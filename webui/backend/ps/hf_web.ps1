@@ -685,6 +685,14 @@ echo '[incoming]'; ls -1t '{{BASE}}/{{INC}}' 2>/dev/null | head -30
             Emit @{ ok = ($r.code -eq 0); data = @{ code = $r.code; out = $r.out }; error = $(if ($r.code -ne 0) { $r.out.Trim() } else { $null }) }
         }
 
+        'files_python' {
+            Assert-Node
+            $p = Get-WsPayload
+            $result = Invoke-NodeBash $Node ([string]$p.script) 35
+            if ($result.Code -ne 0) { throw ('计算节点执行失败，请检查目录、脚本权限、python3 和日志：' + $result.Out) }
+            Emit @{ ok = $true; data = @{ output = [string]$result.Out } }
+        }
+
         'files_put' {
             $p = Get-WsPayload
             $target = [string]$p.remote

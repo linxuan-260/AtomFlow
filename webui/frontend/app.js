@@ -109,6 +109,7 @@
               sharedAccountWarning: '', deleteEnabled: false, terminateEnabled: false, note: '' },
         wsWizard: { visible: false, mode: 'first', nickname: '', identifier: '', personalDir: '', localResultDir: '',
                     relink: false, needsRelink: false, existing: null, saving: false, error: '' },
+        pyRun: {visible:false, node:'', args:''},
         sftp: {visible:false, busy:false, input:'', path:'', parent:'', entries:[], notice:'', error:''},
         wsBrowser: { visible: false, path: '', parent: '', entries: [], roots: [], loading: false, error: '', newName: '' },
         localBrowser: { visible: false, path: '', parent: '', roots: [], entries: [], loading: false, error: '' },
@@ -266,6 +267,41 @@
       }
     },
     methods: {
+      openPython(name, log = '') {
+        this.pyRun = {visible:true, busy:false, path:this.sftp.path, name, log,
+          node:'', args:'', output:'', error:''};
+      },
+      async pythonAction() {
+        const r = this.pyRun;
+        if (r.busy || !r.node) return;
+        r.busy = true; r.error = '';
+        const body = {node:r.node, path:r.path, name:r.log || r.name,
+          args:r.args.split(/\r?\n/).filter(Boolean)};
+        const call = action => api('/api/files/' + action, {method:'POST',
+          headers:{'Content-Type':'application/json','X-AtomFlow-Files':'1'}, body:JSON.stringify(body)});
+        try {
+          if (!r.log) {
+            const preview = await call('preview');
+            const msg = [body.node + ' · CPU 后处理', body.path, preview.command,
+              '日志：' + preview.log, '仅运行你信任的脚本。脚本可能修改当前目录中的文件。'].join('\n');
+            try {
+              await EP.ElMessageBox.confirm(Vue.h('pre', {style:'white-space:pre-wrap;overflow-wrap:anywhere'}, msg),
+                '确认后台运行', {confirmButtonText:'确认运行',cancelButtonText:'取消',type:'warning'});
+            } catch (_) { return; }
+            if (!r.visible || !this.sftp.visible) return;
+            body.token = preview.token; body.confirm = true;
+            r.log = preview.log;
+            const res = await call('run');
+            if (!/PID=\d+/.test(res.output)) throw Error('未收到启动进程号');
+            r.output = '已启动 ' + res.output + '，请刷新日志查看退出码。';
+          } else {
+            const res = await call('log');
+            r.output = res.output || '暂无输出，请稍后刷新。';
+          }
+        } catch (e) {
+          r.error = (body.confirm ? '启动未确认，请先检查日志，避免重复运行。' : '') + e.message;
+        } finally { r.busy = false; }
+      },
       async manageRemote(op, arg) {
         const f = this.sftp;
         if (f.busy) return;
@@ -316,6 +352,7 @@
       },
       // ---------- auth / login / servers ----------
       resetMainData() {
+        this.pyRun.visible = false;
         this.sftp.visible = false;
         this.ov = null;
         this.nodeData = { nodes: [], disks: [], generated_at: null };
@@ -2962,6 +2999,25 @@
   </el-dialog>
 
   <!-- ============ SFTP 远程结果文件浏览器 ============ -->
+  <el-dialog v-model="pyRun.visible" :title="pyRun.log ? '脚本日志' : '在当前目录运行 Python'" width="600px" append-to-body :close-on-click-modal="false">
+    <p style="overflow-wrap:anywhere">{{ pyRun.path }} / {{ pyRun.log || pyRun.name }}</p>
+    <el-select v-model="pyRun.node" placeholder="选择计算节点" :disabled="pyRun.busy" @change="pyRun.output=''">
+      <el-option v-for="n in allNodes" :key="n.node" :value="n.node" :disabled="!n.online" :label="n.node + (n.online ? '' : '（离线）') + (n.has_gpu ? ' · GPU 节点，请优先选 CPU 节点' : '')" />
+    </el-select>
+    <template v-if="!pyRun.log">
+      <p>仅限 CPU 后处理，默认隐藏 CUDA 设备。参数每行一个，含空格的路径无需加引号。</p>
+      <el-input type="textarea" :rows="3" v-model="pyRun.args" :disabled="pyRun.busy" placeholder="例如 dump.xyz 或轨迹文件的绝对路径" />
+    </template>
+    <template v-else>
+      <p>显示末尾 8 KiB。exit=0 表示正常退出。关闭后刷新远程目录可下载结果。</p>
+      <pre style="max-height:36vh;overflow:auto;white-space:pre-wrap;user-select:text">{{ pyRun.output }}</pre>
+    </template>
+    <el-alert v-if="pyRun.error" :title="pyRun.error" type="error" :closable="false" />
+    <template #footer>
+      <el-button @click="pyRun.visible=false">关闭</el-button>
+      <el-button type="primary" :disabled="!pyRun.node" :loading="pyRun.busy" @click="pythonAction()">{{ pyRun.log ? '刷新日志' : '预览命令' }}</el-button>
+    </template>
+  </el-dialog>
   <el-dialog v-model="sftp.visible" title="远程文件 · SFTP" width="88%" top="6vh" append-to-body destroy-on-close :close-on-click-modal="false">
     <div style="display:flex;gap:8px;margin-bottom:12px">
       <el-button :disabled="sftp.busy" @click="manageRemote('list','')">起始目录</el-button>
@@ -2979,7 +3035,10 @@
       </el-table-column>
       <el-table-column label="大小（字节）" width="145"><template #default="{row}">{{ row.type==='dir'?'—':Number(row.size).toLocaleString() }}</template></el-table-column>
       <el-table-column prop="mtime" label="修改时间" width="180" />
-      <el-table-column width="90"><template #default="{row}"><el-button link type="primary" :disabled="sftp.busy" @click="manageRemote('download',row.name)">下载</el-button></template></el-table-column>
+      <el-table-column width="145"><template #default="{row}">
+        <el-button v-if="row.type==='file' && row.name.endsWith('.py')" link type="primary" :disabled="sftp.busy" @click="openPython(row.name)">运行</el-button>
+        <el-button v-if="row.type==='file' && row.name.startsWith('atomflow-') && row.name.endsWith('.log')" link type="primary" :disabled="sftp.busy" @click="openPython('',row.name)">日志</el-button>
+        <el-button link type="primary" :disabled="sftp.busy" @click="manageRemote('download',row.name)">下载</el-button></template></el-table-column>
     </el-table>
     <p v-if="sftp.notice" style="user-select:text;overflow-wrap:anywhere">{{ sftp.notice }}</p>
     <el-alert v-if="sftp.error" :title="sftp.error" type="error" :closable="false" />

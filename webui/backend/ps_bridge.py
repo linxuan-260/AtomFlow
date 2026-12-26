@@ -50,7 +50,7 @@ def run_ps(action, name='', node='', lines=0, offline=False, timeout=150, extra_
     """调用 hf_web.ps1，返回 data 字典；失败抛 PsError。"""
     if action not in ('info', 'ssh_test', 'nodes', 'node_top', 'task_probe', 'task_curves',
                       'task_log', 'packages', 'results', 'history', 'fetch', 'sync', 'submit', 'gpu_check',
-                      'probe', 'verify', 'save_cred', 'clear_cred', 'ws', 'ws_submit', 'files_put', 'ws_list', 'ws_download', 'ws_submit_custom'):
+                      'probe', 'verify', 'save_cred', 'clear_cred', 'ws', 'ws_submit', 'files_python', 'files_put', 'ws_list', 'ws_download', 'ws_submit_custom'):
         raise PsError('动作不在白名单: ' + str(action))
     if name and not valid_name(name):
         raise PsError('名称不合法')
