@@ -13,7 +13,7 @@ AtomFlow Windows 桌面端：PyWebView（WebView2）独立窗口 + 系统托盘�
 
 ## 安装（最终用户）
 
-下载 `AtomFlow-Setup-1.0.0-beta.2.exe` 双击安装即可，安装到 `%LOCALAPPDATA%\Programs\AtomFlow`，无需管理员权限，无需安装 Python、pip、Git、Posh-SSH 或 WebView2 Runtime（缺 WebView2 时自动回退系统浏览器）。
+下载 `AtomFlow-Setup-1.0.0-beta.3.exe` 双击安装即可，安装到 `%LOCALAPPDATA%\Programs\AtomFlow`，无需管理员权限，无需安装 Python、pip、Git、Posh-SSH 或 WebView2 Runtime（缺 WebView2 时自动回退系统浏览器）。
 
 - 安装包内自带 PyInstaller Python 运行时、SSH 组件（`runtime/ssh/Posh-SSH/4.0.0`）及 `hf.ps1` / `_hfssh.cs` / `config.example.json`；
 - 不修改系统 PATH、不安装系统 Python、不影响已有 Python/Anaconda；

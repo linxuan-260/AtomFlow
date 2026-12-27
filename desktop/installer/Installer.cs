@@ -138,7 +138,7 @@ namespace AtomFlowSetup
     public static class Installer
     {
         public const string AppName = "AtomFlow";
-        public const string AppVersion = "1.0.0-beta.2";
+        public const string AppVersion = "1.0.0-beta.3";
         public static string DefaultDir
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "AtomFlow"); }
