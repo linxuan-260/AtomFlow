@@ -115,7 +115,7 @@
         localBrowser: { visible: false, path: '', parent: '', roots: [], entries: [], loading: false, error: '' },
         wsScopeOnly: true,
         selectedRuns: [], showHiddenRuns: false, taskPrefs: {},
-        pkgTab: 'upload',
+        gitOpening: '', pkgTab: 'upload',
         fetchAlsoSync: false,
         repoPathDraft: '',
         repoPathDirty: false,
@@ -185,6 +185,7 @@
         });
         return out;
       },
+      submitDraft() { return this.customSubmitDlg.git || this.draft; },
       pkgs() { return (this.pkgData && this.pkgData.pkgs) || []; },
       localPkgs() { return (this.pkgData && this.pkgData.localPkgs) || []; },
       remoteDirs() {
@@ -1488,32 +1489,89 @@
         this.draft = null; this.upload.progress = '';
         EP.ElMessage.info('已丢弃本地草稿');
       },
-      openCustomSubmit() {
-        if (!this.draft || !this.draft.spec) { EP.ElMessage.warning('请先上传文件并保存 atomflow.json'); return; }
-        this.customSubmitDlg = { visible: true, node: '', pre: null, command: this.draft.spec.command || '', confirm: false, gpuAck: false, checking: false, receipt: '', submitting: false, out: '', error: '' };
+      async openGitPackage(row) {
+        if (this.isMock) { this.openSubmit(row.name); return; }
+        if (this.gitOpening) return;
+        this.gitOpening = row.path;
+        const profile = this.activeProfile && this.activeProfile.id;
+        try {
+          const g = await jpost('/api/packages/draft', {path:row.path, commit:this.pkgData.commit});
+          if (!g.ok) throw Error(g.error);
+          if (!this.entered || profile !== (this.activeProfile && this.activeProfile.id)) {
+            await jpost('/api/uploads/' + g.id + '/discard', {});
+            return;
+          }
+          g.key = 'af_package_v1:' + JSON.stringify([profile,g.repo,g.branch,g.path]);
+          let saved;
+          try { saved = JSON.parse(localStorage.getItem(g.key)); } catch (_) {}
+          g.changed = !!saved && saved.digest !== g.digest;
+          g.remember = !!saved;
+          if (saved && !g.changed) {
+            Object.assign(g.spec, {name:saved.name, command:saved.command});
+            Object.assign(g.spec.resources, {cpu:saved.cpu, gpu:saved.gpu});
+            g.source = '本机上次成功提交的配置';
+          }
+          this.showSubmitDraft(g);
+        } catch (e) { EP.ElMessage.error(e.message); }
+        finally { this.gitOpening = ''; }
+      },
+      clearGitCheck() {
+        Object.assign(this.customSubmitDlg, {pre:null, confirm:false, gpuAck:false, error:'', out:''});
+      },
+      discardGitPackage() {
+        const d = this.customSubmitDlg;
+        if (!d.git || d.visible) return;
+        const id = d.git.id;
+        d.git = null;
+        jpost('/api/uploads/' + id + '/discard', {}).catch(() => {});
+      },
+      saveGitChoice(g) {
+        try {
+          if (!g.remember) { localStorage.removeItem(g.key); return; }
+          const {name,command,resources} = g.spec;
+          localStorage.setItem(g.key, JSON.stringify({digest:g.digest,name,command,cpu:resources.cpu,gpu:resources.gpu}));
+        } catch (_) { EP.ElMessage.warning('任务已提交，但未能保存本机配置'); }
+      },
+      openCustomSubmit() { this.showSubmitDraft(null); },
+      showSubmitDraft(git) {
+        const draft = git || this.draft;
+        if (!draft || !draft.spec) { EP.ElMessage.warning('请先上传文件并保存 atomflow.json'); return; }
+        this.customSubmitDlg = { git, visible: true, node: '', pre: null, command: draft.spec.command || '', confirm: false, gpuAck: false, checking: false, receipt: '', submitting: false, out: '', error: '' };
       },
       async runCustomPrecheck() {
         const d = this.customSubmitDlg;
+        const draft = d.git || this.draft;
         if (!d.node) { EP.ElMessage.warning('请选择节点'); return; }
-        if (!this.draft || d.checking || d.submitting || d.receipt) return;
+        if (!draft || d.checking || d.submitting || d.receipt) return;
         d.checking = true;
         d.pre = null; d.error = ''; d.out = ''; d.confirm = false; d.gpuAck = false;
         try {
-          const r = await jpost('/api/tasks/custom/precheck', { draftId: this.draft.id, node: d.node });
+          if (d.git) {
+            const {command,resources} = draft.spec;
+            if (!command.trim() || !Number.isInteger(resources.cpu) || resources.cpu < 1 ||
+                ![0,1].includes(resources.gpu)) throw Error('请填写运行命令、CPU 核数和 GPU 块数');
+            const saved = await api('/api/uploads/' + draft.id + '/spec', {
+              method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({spec:draft.spec})
+            });
+            if (!saved.ok) throw Error(saved.error);
+            draft.spec = saved.spec;
+          }
+          const r = await jpost('/api/tasks/custom/precheck', { draftId: draft.id, node: d.node });
           if (r && r.ok === false) { d.error = r.error || '预检查失败'; return; }
-          d.pre = r; d.command = r.runCommand || (this.draft.spec && this.draft.spec.command) || '';
+          d.pre = r; d.command = r.runCommand || (draft.spec && draft.spec.command) || '';
           if (!r.can_submit && r.checks) d.error = '存在未通过项，无法提交';
         } catch (e) { d.error = e.message || String(e); }
         finally { d.checking = false; }
       },
       async submitCustom() {
         const d = this.customSubmitDlg;
+        const draft = d.git || this.draft;
         if (d.submitting || d.checking || d.receipt || !d.pre || !d.pre.can_submit) return;
         if (!d.confirm) { EP.ElMessage.warning('请勾选确认执行上方运行命令'); return; }
         if (d.pre.requires_gpu_ack && !d.gpuAck) { EP.ElMessage.warning('请先确认共享 GPU 风险'); return; }
         d.submitting = true; d.out = ''; d.error = '';
         try {
-          const r = await jpost('/api/tasks/custom/submit', { draftId: this.draft.id, node: d.node, token: d.pre.token, confirm: true, runCommand: d.command, gpu_ack: !!d.gpuAck });
+          const r = await jpost('/api/tasks/custom/submit', { draftId: draft.id, node: d.node, token: d.pre.token, confirm: true, runCommand: d.command, gpu_ack: !!d.gpuAck });
           if (r && r.ok === false) {
             d.error = r.error || '提交失败'; d.out = r.out || '';
             if (r.needs_gpu_ack) { d.gpuAck = false; d.pre = { ...d.pre, requires_gpu_ack: true, gpu_check: r.gpu_check }; }
@@ -1521,7 +1579,8 @@
             return;
           }
           if (!r || r.ok !== true) throw Error('未收到提交确认');
-          this.submissionDone(d, r, this.draft.spec.name);
+          this.submissionDone(d, r, draft.spec.name);
+          if (d.git) this.saveGitChoice(d.git);
           this.refresh(false);
         } catch (e) { d.confirm = false; d.pre = null; d.error = '提交结果未确认，请先查看任务列表，避免重复提交。' + e.message; }
         finally { d.submitting = false; }
@@ -2308,13 +2367,13 @@
                 </div>
               </el-tab-pane>
               <el-tab-pane label="标准计算包（GitHub，可选）" name="github">
-                <div class="small muted" style="margin-bottom:8px">GitHub 为可选项；普通用户无需安装 Git：未配置仓库/未安装 Git 时仍可使用「本地上传/模板」和 SFTP 结果下载。保留原有标准计算包 zip（scripts/）、start.sh 与 report.tar.gz 工作流。</div>
+                <div class="small muted" style="margin-bottom:8px">GitHub 为可选项；普通用户无需安装 Git：未配置仓库/未安装 Git 时仍可使用「本地上传/模板」和 SFTP 结果下载。选择 scripts/ 下的 ZIP，读取包内配置或选择脚本，也可手动填写命令。</div>
                 <el-table :data="pkgs" size="small">
                   <el-table-column prop="name" label="计算包" width="150"></el-table-column>
                   <el-table-column prop="path" label="仓库路径" min-width="220"></el-table-column>
                   <el-table-column label="大小" width="100"><template #default="s">{{ fmtBytes(s.row.size) }}</template></el-table-column>
-                  <el-table-column label="资源需求" width="170"><template #default="s">CPU {{ (s.row.need || {}).cpu }} 核 / GPU {{ (s.row.need || {}).gpu }} 块</template></el-table-column>
-                  <el-table-column label="操作" width="120" align="right"><template #default="s"><el-button size="small" type="primary" @click="openSubmit(s.row.name)">提交任务</el-button></template></el-table-column>
+                  <el-table-column label="资源需求" width="170"><template #default="s">打开后识别，可修改</template></el-table-column>
+                  <el-table-column label="操作" width="120" align="right"><template #default="s"><el-button size="small" type="primary" :loading="gitOpening===s.row.path" :disabled="!!gitOpening" @click="openGitPackage(s.row)">提交任务</el-button></template></el-table-column>
                 </el-table>
                 <div class="muted small" style="margin-top:8px">{{ pkgData && pkgData.fetchMsg }}</div>
               </el-tab-pane>
@@ -2990,10 +3049,29 @@
   </el-dialog>
 
   <!-- ============ 自定义任务提交确认 ============ -->
-  <el-dialog v-model="customSubmitDlg.visible" :show-close="!(customSubmitDlg.checking || customSubmitDlg.submitting)" :close-on-press-escape="!(customSubmitDlg.checking || customSubmitDlg.submitting)" title="提交自定义任务" width="780px" top="6vh" :close-on-click-modal="false" destroy-on-close append-to-body>
-    <div class="kv" v-if="draft && draft.spec">
-      <div class="k">任务名称</div><div class="v"><b>{{ draft.spec.name }}</b> · {{ draft.spec.type }} · {{ draft.spec.program }}</div>
-      <div class="k">上传文件</div><div class="v">{{ draft.fileCount }} 个 · {{ fmtBytes(draft.totalSize) }}</div>
+  <el-dialog v-model="customSubmitDlg.visible" :show-close="!(customSubmitDlg.checking || customSubmitDlg.submitting)" :close-on-press-escape="!(customSubmitDlg.checking || customSubmitDlg.submitting)" @closed="discardGitPackage" :title="customSubmitDlg.git ? '配置并提交 GitHub 计算包' : '提交自定义任务'"  width="780px" top="6vh" :close-on-click-modal="false" destroy-on-close append-to-body>
+    <template v-if="customSubmitDlg.git">
+      <div class="small muted" style="overflow-wrap:anywhere">{{ submitDraft.path }} · {{ submitDraft.commit.slice(0,8) }} · {{ submitDraft.source }}</div>
+      <el-alert v-if="submitDraft.cached" type="warning" :closable="false" title="正在使用本机缓存，可能不是最新版本。" />
+      <el-alert v-if="submitDraft.changed" type="warning" :closable="false" title="计算包内容已变化，未套用上次配置。请重新核对命令和资源。" />
+      <el-form label-width="84px" size="small" style="margin-top:14px" :disabled="customSubmitDlg.checking || customSubmitDlg.submitting || !!customSubmitDlg.receipt">
+        <el-form-item label="任务名称"><el-input v-model="submitDraft.spec.name" maxlength="64" @input="clearGitCheck" /></el-form-item>
+        <el-form-item v-if="submitDraft.commands.length" label="候选脚本">
+          <el-select placeholder="选择后替换运行命令，请自行补充参数" @change="v => { submitDraft.spec.command = v; clearGitCheck(); }">
+            <el-option v-for="cmd in submitDraft.commands" :key="cmd" :label="cmd" :value="cmd" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="运行命令"><el-input v-model="submitDraft.spec.command" placeholder="输入单行命令，例如 bash start.sh full" @input="clearGitCheck" /></el-form-item>
+        <el-form-item label="资源需求">
+          CPU 核数　<el-input-number v-model="submitDraft.spec.resources.cpu" :min="1" :max="1024" :precision="0" @change="clearGitCheck" />
+          　GPU 块数　<el-input-number v-model="submitDraft.spec.resources.gpu" :min="0" :max="1" :precision="0" @change="clearGitCheck" />
+        </el-form-item>
+        <el-form-item><el-checkbox v-model="submitDraft.remember">提交成功后在本机记住此包的配置（命令中请勿填写密码或密钥）</el-checkbox></el-form-item>
+      </el-form>
+    </template>
+    <div class="kv" v-if="submitDraft && submitDraft.spec">
+      <div class="k">任务名称</div><div class="v"><b>{{ submitDraft.spec.name }}</b> · {{ submitDraft.spec.type }} · {{ submitDraft.spec.program }}</div>
+      <div class="k">上传文件</div><div class="v">{{ submitDraft.fileCount }} 个 · {{ fmtBytes(submitDraft.totalSize) }}</div>
       <div class="k">工作空间</div><div class="v" v-if="activeWorkspace">{{ activeWorkspace.nickname }}（{{ activeWorkspace.identifier }}） · {{ activeWorkspace.remoteDir }}/AtomFlow/runs</div>
       <div class="k">选择节点</div><div class="v">
         <el-select :disabled="customSubmitDlg.checking || customSubmitDlg.submitting || !!customSubmitDlg.receipt" v-model="customSubmitDlg.node" size="small" style="width:300px" placeholder="选择在线节点" @change="customSubmitDlg.pre = null; customSubmitDlg.confirm = false; customSubmitDlg.gpuAck = false">
@@ -3002,10 +3080,10 @@
         <el-button size="small" type="primary" style="margin-left:8px" :loading="customSubmitDlg.checking" :disabled="!customSubmitDlg.node || customSubmitDlg.checking || customSubmitDlg.submitting || !!customSubmitDlg.receipt" @click="runCustomPrecheck()">{{ customSubmitDlg.checking ? '正在检查节点…' : '资源检查' }}</el-button>
       </div>
     </div>
-    <div class="run-cmd-box" v-if="draft && draft.spec">
+    <div class="run-cmd-box" v-if="submitDraft && submitDraft.spec">
       <div class="small muted">将在目标节点执行的运行命令（必须由你确认；确认前不会执行上传包内任何脚本，包括预检查脚本）：</div>
-      <pre class="mono run-cmd">{{ customSubmitDlg.command || draft.spec.command }}</pre>
-      <div class="small muted">工作目录：任务目录下 {{ draft.spec.workdir || '.' }} · 资源需求 CPU {{ draft.spec.resources.cpu }} 核 / GPU {{ draft.spec.resources.gpu }} 块</div>
+      <pre class="mono run-cmd">{{ customSubmitDlg.git ? submitDraft.spec.command : (customSubmitDlg.command || submitDraft.spec.command) }}</pre>
+      <div class="small muted">工作目录：任务目录下 {{ submitDraft.spec.workdir || '.' }} · 资源需求 CPU {{ submitDraft.spec.resources.cpu }} 核 / GPU {{ submitDraft.spec.resources.gpu }} 块</div>
     </div>
     <div v-if="customSubmitDlg.pre && customSubmitDlg.pre.checks" class="check-list" style="margin-top:12px">
       <div v-for="(c, i) in customSubmitDlg.pre.checks" :key="i" class="check-item" :class="c.ok ? 'ok' : 'bad'">

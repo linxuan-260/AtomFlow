@@ -955,6 +955,34 @@ class LiveService:
         self._pkgs = (now, d)
         return d
 
+    def git_draft(self, path, commit):
+        import subprocess
+        cfg = self._git_config()
+        packages = self.packages()
+        if (not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', commit)
+                or packages.get('commit') != commit
+                or not any(p['path'] == path for p in packages.get('pkgs', []))
+                or not path.startswith('scripts/') or not path.endswith('.zip')
+                or ts.safe_rel_path(path) != path):
+            raise ValueError('计算包列表已改变，请刷新后重新选择')
+        # Read the listed revision from the local Git object store, never a working tree file.
+        def git(*args):
+            return subprocess.run(['git', '-C', cfg['repoDir'], *args], check=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
+                                  creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+                                  env=dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_NO_LAZY_FETCH='1')).stdout
+        ref = 'refs/remotes/origin/' + cfg['branch']
+        if git('rev-parse', '--verify', ref).decode().strip() != commit:
+            raise ValueError('仓库版本已更新，请刷新计算包列表')
+        obj = commit + ':' + path
+        if int(git('cat-file', '-s', obj)) > ts.MAX_TOTAL_BYTES:
+            raise ValueError('ZIP 文件过大')
+        data = git('cat-file', 'blob', obj)
+        st = uploads.import_git_zip(data, path)
+        st.update(repo=cfg.get('repo'), branch=cfg['branch'], path=path, commit=commit,
+                  cached=not packages.get('fetchOk'))
+        return st
+
     def results(self, force=False):
         now = time.time()
         if not force and self._results[1] is not None and now - self._results[0] < 8:

@@ -167,6 +167,14 @@ def api_servers_delete(sid: str):
 # --------------------------------------------------------------------------
 # 通用计算任务：本地文件夹/ZIP/Shell 上传草稿、atomflow.json、自定义提交
 # --------------------------------------------------------------------------
+@app.post('/api/packages/draft')
+def api_git_draft(body: dict):
+    try:
+        return _svc().git_draft(str(body.get('path') or ''), str(body.get('commit') or ''))
+    except Exception as exc:
+        return {'ok': False, 'error': '读取计算包失败：' + str(exc)}
+
+
 @app.post('/api/uploads/init')
 def api_upload_init(body: dict):
     try:

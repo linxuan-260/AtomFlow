@@ -13,6 +13,7 @@ import shutil
 import time
 import uuid
 import zipfile
+from pathlib import Path
 
 import profiles
 import task_spec as ts
@@ -319,3 +320,72 @@ def discard(did):
     d = _draft_dir(did)
     shutil.rmtree(str(d), ignore_errors=True)
     return {'ok': True}
+
+
+def import_git_zip(data, filename):
+    """Create a private, disposable draft from the selected Git blob."""
+    import shlex
+    from package_plan import plan
+    stem = Path(filename).stem
+    did = init_draft('zip', stem)['id']
+    try:
+        add_zip(did, data)
+        root = _files_dir(did)
+        # Match legacy archives such as sample.zip containing sample/start.sh.
+        children = list(root.iterdir())
+        if len(children) == 1 and children[0].is_dir() and (
+                children[0].name == stem or (children[0] / 'atomflow.json').is_file()):
+            outer = root.parent / 'unwrapped'
+            children[0].rename(outer)
+            root.rmdir()
+            outer.rename(root)
+        files = [f['path'] for f in _files_info(did)[0]]
+        if not files:
+            raise UploadError('计算包中没有可提交的文件')
+        candidates = []
+        for rel in sorted(files, key=lambda x: (x not in ('start.sh', 'run.sh'), x != 'start.sh', x)):
+            if not rel.lower().endswith(('.py', '.sh')):
+                continue
+            folder, script = os.path.split(rel)
+            cmd = ('python3 ' if script.lower().endswith('.py') else 'bash ') + shlex.quote(
+                './' + script if script.startswith('-') else script)
+            if folder:
+                cmd = 'cd -- ' + shlex.quote(folder) + ' && ' + cmd
+            candidates.append(cmd)
+        manifest = root / 'atomflow.json'
+        legacy = plan(stem)
+        manual = False
+        if manifest.is_file():
+            if manifest.stat().st_size > 256 * 1024:
+                raise UploadError('atomflow.json 超过 256 KiB')
+            raw = json.loads(manifest.read_text(encoding='utf-8-sig'))
+            if not isinstance(raw, dict) or not isinstance(raw.get('command'), str) or not raw['command'].strip():
+                raise UploadError('atomflow.json 必须包含运行命令 command')
+            if raw.get('schema', ts.SPEC_SCHEMA) != ts.SPEC_SCHEMA:
+                raise UploadError('atomflow.json 版本不支持')
+            raw.setdefault('name', ts.default_name_from(stem))
+            raw.setdefault('resources', {k: raw[k] for k in ('cpu', 'gpu') if k in raw})
+            if not isinstance(raw['resources'], dict) or any(
+                    type(raw['resources'][k]) is not int for k in ('cpu', 'gpu') if k in raw['resources']):
+                raise UploadError('atomflow.json 中 CPU、GPU 数量必须为整数')
+            spec = ts.validate_spec(raw, files)
+            source = '包内 atomflow.json'
+        elif legacy and legacy['script'] in files:
+            cmd = 'bash ' + legacy['script'] + ' ' + legacy['arg']
+            spec = ts.generate_spec(stem, files, command=cmd, resources={
+                'cpu': legacy['cpu'], 'gpu': legacy['gpu']})
+            source = '旧版计算包配置'
+        else:
+            manual = not candidates
+            spec = ts.generate_spec(stem, files, command=candidates[0] if candidates else None)
+            source = '候选脚本，请核对参数和资源' if candidates else '手动配置，请填写运行命令'
+        if spec['workdir'] != '.':
+            raise UploadError('请将 workdir 设为 .，在命令中指定子目录')
+        st = update_spec(did, spec)
+        if manual:
+            st['spec']['command'] = ''
+        st.update(source=source, commands=candidates, digest=hashlib.sha256(data).hexdigest())
+        return st
+    except Exception:
+        discard(did)
+        raise
