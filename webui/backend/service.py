@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """业务服务层：live（PS 桥 + 只读 SSH 探测）与 mock 两套实现，统一 schema。"""
+import hashlib
 import json
 import os
 import secrets
@@ -1236,7 +1237,7 @@ class LiveService:
                 'destDir': d['destDir'], 'files': d['files'], 'fileCount': len(d['files']),
                 'totalSize': d['totalSize'], 'mode': 'local'}
 
-    def github_preview(self, name, task_uuid=None, paths=None, rules=None, issue=True):
+    def github_preview(self, name, task_uuid=None, paths=None, rules=None, issue=True, snapshot=None):
         t = self._task_for_files(name, task_uuid)
         rels = [ts.safe_rel_path(x) for x in (paths or [])][:200]
         if not rels:
@@ -1247,12 +1248,37 @@ class LiveService:
         size_map = {f['path']: f.get('size') or 0 for f in flat}
         flt = ts.sync_filter([f['path'] for f in flat], extra)
         excluded = (spec.get('files') or {}).get('sync_exclude') or []
-        for path in list(flt['included']):
-            if any(fnmatch.fnmatchcase(path, pat) for pat in excluded) or path.lower().endswith(
-                    ('.zip', '.tar', '.tgz', '.tar.gz', '.7z', '.rar')):
-                flt['included'].remove(path)
-                flt['excluded'].append({'path': path, 'reason': '排除规则或嵌套归档'})
-        inc = [{'path': p, 'size': size_map.get(p, 0)} for p in flt['included']]
+        inc = []
+        for path in flt['included']:
+            item = {'path': path, 'size': size_map[path]}
+            reason = ''
+            if any(fnmatch.fnmatchcase(path, pat) for pat in excluded):
+                reason = '任务配置已排除此文件'
+            elif path.lower().endswith(('.tar.gz', '.tgz')):
+                if rels != [path]:
+                    reason = '请单独勾选此报告，避免重复打包'
+                elif item['size'] > 5 * 1024**2:
+                    reason = '报告超过 5 MiB'
+                else:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        self._download_flat(t, [item], Path(tmp))
+                        report = Path(ts.safe_join(tmp, path))
+                        if report.stat().st_size != item['size']:
+                            raise ValueError('报告大小已改变，请重新预览')
+                        bad = ts.scan_tar_restricted(report, extra, excluded)
+                        if bad:
+                            reason = '报告校验未通过（受限路径、链接、嵌套压缩包或格式异常）：' + bad[0]
+                        else:
+                            data = report.read_bytes()
+                            item['sha256'] = hashlib.sha256(data).hexdigest()
+                            if snapshot is not None:
+                                snapshot.write_bytes(data)
+            elif path.lower().endswith(('.zip', '.tar', '.7z', '.rar')):
+                reason = '暂不支持此压缩格式，请选择解压后的文件'
+            if reason:
+                flt['excluded'].append({'path': path, 'reason': reason})
+            else:
+                inc.append(item)
         exc = [{'path': e['path'], 'size': size_map.get(e['path'], 0), 'reason': e['reason']} for e in flt['excluded']]
         token = secrets.token_hex(8)
         dest = archive_git.destination(self._git_config())
@@ -1266,7 +1292,8 @@ class LiveService:
                 'includedSize': sum(x['size'] for x in inc), 'excludedSize': sum(x['size'] for x in exc),
                 'gitAvailable': bool(dest[0] and dest[1] and dest[2] and shutil.which('git')),
                 'target': target_text, 'repoPath': repo_path, 'token': token,
-                'note': '本地下载与 GitHub 上传完全分离；POTCAR、凭据、密钥等受限制文件已自动排除，不会同步至 GitHub。'}
+                'note': ('报告已检查，将保留原始内容，以 report.tar.gz 上传。请自行核对文件正文。'
+                         if inc and 'sha256' in inc[0] else '仅上传允许列表内的文件，请核对文件内容。')}
 
     def github_publish(self, name, task_uuid, paths, rules, token=None, confirm=False):
         if not confirm:
@@ -1277,10 +1304,15 @@ class LiveService:
         if time.time() > ent[1]:
             return {'ok': False, 'error': '发布确认令牌已过期，请重新预览'}
         t = self._task_for_files(name, task_uuid)
-        prev = self.github_preview(name, task_uuid, paths, rules, issue=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / 'report.tar.gz'
+            prev = self.github_preview(name, task_uuid, paths, rules, issue=False, snapshot=report)
+            return self._publish_preview(t, task_uuid, ent, prev, report)
+
+    def _publish_preview(self, t, task_uuid, ent, prev, report):
         config = self._git_config()
         if not prev['included'] or ent[2:] != (archive_git.destination(config), prev['included']):
-            return {'ok': False, 'error': '文件列表、大小或仓库已改变，请重新预览'}
+            return {'ok': False, 'error': '文件列表、报告内容或仓库已改变，请重新预览'}
         if not prev['gitAvailable']:
             return {'ok': False, 'error': '请先安装 Git 并配置仓库'}
         with self._lock:
@@ -1290,20 +1322,19 @@ class LiveService:
         extra = (self._spec_for_task(t).get('files') or {}).get('restricted') or []
         dest = None
         try:
-            with tempfile.TemporaryDirectory() as tmp:
-                stage = Path(tmp) / 'files'
+            paths = [x['path'] for x in prev['included']]
+            if 'sha256' not in prev['included'][0]:
+                stage = report.parent / 'files'
                 self._download_flat(t, prev['included'], stage)
-                paths = [x['path'] for x in prev['included']]
                 for item in prev['included']:
                     if os.stat(ts.safe_join(stage, item['path'])).st_size != item['size']:
                         raise ValueError('下载大小与预览不一致，请重新预览')
-                report = Path(tmp) / 'report.tar.gz'
                 flt = ts.make_sanitized_report_tar(str(stage), str(report), paths, extra)
                 if sorted(flt['included']) != sorted(paths):
                     raise ValueError('归档内容与预览不符')
-                dest = _stamp_dir(self._local_result_root(), t['name'])
-                local = dest / 'report.tar.gz'
-                shutil.copy2(report, local)
+            dest = _stamp_dir(self._local_result_root(), t['name'])
+            local = dest / 'report.tar.gz'
+            shutil.copy2(report, local)
             out = archive_git.publish(config, [local])
         except Exception as exc:
             return {'ok': False, 'error': str(exc), 'out': str(dest or '')}

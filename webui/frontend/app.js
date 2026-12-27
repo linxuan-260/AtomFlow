@@ -1577,14 +1577,19 @@
       },
       async previewGithubPublish() {
         const d = this.remoteFilesDlg;
+        if (d.previewing || d.publishing) return;
         const paths = this.remoteSelectedPaths();
         if (!paths.length) { EP.ElMessage.warning('请先选择要发布到 GitHub 的文件或目录'); return; }
-        d.preview = null; d.ghConfirm = false; d.error = ''; d.out = '';
+        d.previewing = true; d.preview = null; d.ghConfirm = false; d.error = ''; d.out = '';
         try {
           const r = await jpost('/api/results/github-preview', { name: d.taskName, taskUuid: d.taskUuid, paths, rules: d.rulesText ? d.rulesText.split(/[\n,;]+/).map(x => x.trim()).filter(Boolean) : [] });
           if (!r || r.ok === false) { d.error = (r && r.error) || 'GitHub 发布预览失败'; return; }
+          if (JSON.stringify(paths) !== JSON.stringify(this.remoteSelectedPaths())) {
+            d.error = '选择已改变，请重新预览'; return;
+          }
           d.preview = r;
         } catch (e) { d.error = e.message || String(e); }
+        finally { d.previewing = false; }
       },
       async publishGithub() {
         const d = this.remoteFilesDlg;
@@ -3114,7 +3119,7 @@
       <span class="spacer" style="flex:1"></span>
       <el-checkbox v-model="remoteFilesDlg.alsoPush" size="small">下载后同时推送到 GitHub（可选，仍需预览确认）</el-checkbox>
       <el-button size="small" type="primary" :loading="remoteFilesDlg.downloading" :disabled="!remoteSelectedCount" @click="downloadRemoteSelected()">下载所选到本地（SFTP）</el-button>
-      <el-button size="small" :disabled="!remoteSelectedCount" @click="previewGithubPublish()">仅预览 GitHub 上传（不下载）</el-button>
+      <el-button size="small" :loading="remoteFilesDlg.previewing" :disabled="!remoteSelectedCount || remoteFilesDlg.publishing" @click="previewGithubPublish()">预览 GitHub 上传（报告会临时下载校验）</el-button>
     </div>
     <div v-if="remoteFilesDlg.dest" class="small" style="margin-top:6px;color:#34d399">本地保存目录：<span class="mono-path">{{ remoteFilesDlg.dest }}</span></div>
     <div v-if="remoteFilesDlg.preview" class="gh-preview-box">
@@ -3124,8 +3129,8 @@
       <div class="small muted">{{ remoteFilesDlg.preview.target }} · {{ remoteFilesDlg.preview.note }}
         <div v-for="f in remoteFilesDlg.preview.included" :key="f.path">{{ f.path }} · {{ fmtBytes(f.size) }}</div></div>
       <div v-if="remoteFilesDlg.preview.excluded && remoteFilesDlg.preview.excluded.length" style="margin-top:6px">
-        <div class="small" style="color:#fbbf24">已自动排除的受限制文件（不会同步至 GitHub）：</div>
-        <div class="chip-list"><span v-for="e in remoteFilesDlg.preview.excluded" :key="'ex-' + e.path" class="chip">{{ e.path }} · {{ fmtBytes(e.size || 0) }}</span></div>
+        <div class="small" style="color:#fbbf24">以下文件不会上传到 GitHub：</div>
+        <div class="chip-list"><span v-for="e in remoteFilesDlg.preview.excluded" :key="'ex-' + e.path" class="chip">{{ e.path }} · {{ fmtBytes(e.size || 0) }} · {{ e.reason }}</span></div>
       </div>
       <div v-if="!remoteFilesDlg.preview.gitAvailable" class="small" style="color:#fbbf24;margin-top:6px">GitHub 为可选项：当前未配置仓库/分支或未安装 Git，仅可使用本地下载。</div>
       <template v-else>
