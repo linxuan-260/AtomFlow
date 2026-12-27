@@ -4,7 +4,7 @@ on:
     branches: ['release/beta3']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: windows-2022
@@ -18,8 +18,13 @@ jobs:
           python-version: '3.11'
       - name: Install build dependencies
         run: python -m pip install -r desktop/requirements-desktop.txt
-      - run: python -m unittest discover -s tests
+      - name: Test with Git for Windows Bash
+        run: |
+          $env:Path = "C:\Program Files\Git\bin;" + $env:Path
+          python -m unittest discover -s tests
       - run: node --test tests/submission_feedback.test.js
+      - name: Include dependency notices
+        run: python desktop/collect_notices.py
       - name: Build and verify installation
         shell: powershell
         run: |
@@ -42,3 +47,15 @@ jobs:
           name: windows-setup
           path: desktop/dist/AtomFlow-Setup-*.exe
           if-no-files-found: error
+
+      - name: Stage verified installer as a draft
+        if: github.event_name == 'push' && github.ref == 'refs/heads/release/beta3' && github.repository == 'linxuan-260/AtomFlow'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $name = "AtomFlow-Setup-$version.exe"
+          Set-Location desktop/dist
+          $hash = (Get-FileHash $name).Hash.ToLower()
+          "$hash  $name" | Set-Content SHA256SUMS.txt -Encoding ascii
+          gh release create "v$version" $name SHA256SUMS.txt --draft --prerelease --target "$env:GITHUB_SHA" --title "AtomFlow v$version" --notes "Windows x64 beta"

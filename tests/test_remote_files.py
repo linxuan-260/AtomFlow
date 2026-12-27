@@ -65,7 +65,7 @@ class RemoteFiles(unittest.TestCase):
     @patch('app._file_action')
     def test_history_directory_independent_of_task_uuid(self, bridge):
         bridge.return_value = {'entries': [{'name': 'OUTCAR', 'type': 'file', 'size': 12}]}
-        old_dir = '/home/data/student/LSX/AtomFlow/runs/AFcheckOK_20261224_194712_1a535555'
+        old_dir = '/home/example/AtomFlow/runs/sample_20260101_120000_abcdef12'
         data = app.manage_files('list', {'path': old_dir}, self.request)
         self.assertEqual(data['path'], old_dir)
         self.assertEqual(data['entries'][0]['name'], 'OUTCAR')
