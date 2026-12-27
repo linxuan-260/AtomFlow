@@ -66,7 +66,7 @@ class Beta(unittest.TestCase):
             body = tpl.replace('{{DIR}}', shlex.quote(d.name)).replace('{{B64}}', cmd)
             # Binary stdin keeps LF line endings on Windows.
             result = subprocess.check_output(
-                ['bash', '-s'], cwd=self.tmp, input=body.encode('utf-8')
+                [shutil.which('bash') or 'bash', '-s'], cwd=self.tmp, input=body.encode('utf-8')
             ).decode('utf-8')
             self.assertRegex(result, r'^PID=\d+')
             flag = d / '.atomflow-exit'
@@ -144,7 +144,7 @@ class Beta(unittest.TestCase):
                 self.assertIsNotNone(plan)
                 script = self.extract(z) / plan['script']
                 self.assertIn(plan['arg'], script.read_text(encoding='utf-8-sig'))
-                subprocess.run(['bash', '-n'], input=script.read_bytes(), check=True)
+                subprocess.run([shutil.which('bash') or 'bash', '-n'], input=script.read_bytes(), check=True)
 
     @patch('archive_git.publish', return_value='ok')
     def test_publish_existing_report(self, publish):
@@ -233,7 +233,7 @@ class Beta(unittest.TestCase):
         guard = script.split("$guard = @'", 1)[1].split("'@", 1)[0].replace('{{APPROVED}}', '12')
         for fake, code in [('echo 12', 0), ('echo 13', 1), ('return 1', 1)]:
             body = 'nvidia-smi() { ' + fake + '; }\n' + guard + '\nexit 0'
-            r = subprocess.run(['bash', '-s'], input=body.encode('utf-8'), capture_output=True)
+            r = subprocess.run([shutil.which('bash') or 'bash', '-s'], input=body.encode('utf-8'), capture_output=True)
             self.assertEqual(r.returncode, code, r.stderr)
 
     def test_custom_end_to_end_without_ssh(self):

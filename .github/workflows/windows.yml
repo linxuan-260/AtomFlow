@@ -21,6 +21,7 @@ jobs:
       - name: Test with Git for Windows Bash
         run: |
           $env:Path = "C:\Program Files\Git\bin;" + $env:Path
+          python -c "import shutil, subprocess; subprocess.run([shutil.which('bash'),'--version'],check=True)"
           python -m unittest discover -s tests
       - run: node --test tests/submission_feedback.test.js
       - name: Include dependency notices
