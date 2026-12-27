@@ -1,4 +1,4 @@
-# Exercise the actual submit branches without loading profiles or contacting a server.
+﻿# Exercise the actual submit branches without loading profiles or contacting a server.
 $ErrorActionPreference = 'Stop'
 $ScriptDir = Join-Path $PSScriptRoot '../webui/backend/ps'
 $Utf8NoBom = [Text.UTF8Encoding]::new($false)
@@ -24,6 +24,14 @@ public static class HfSsh {
     public static bool UploadJump(string h,int p,string u,string pw,string fp,string jh,int jp,string ju,string jpw,string jfp,string src,string dst) {
         call = fp + "+" + jfp + "|" + src + "|" + dst;
         return succeed;
+    }
+    public static bool Upload(string h,int p,string u,string pw,string fp,string src,string dst,bool overwrite) {
+        call = fp + "|" + src + "|" + dst + "|overwrite=" + (overwrite ? "1" : "0");
+        return succeed && overwrite;
+    }
+    public static bool UploadJump(string h,int p,string u,string pw,string fp,string jh,int jp,string ju,string jpw,string jfp,string src,string dst,bool overwrite) {
+        call = fp + "+" + jfp + "|" + src + "|" + dst + "|overwrite=" + (overwrite ? "1" : "0");
+        return succeed && overwrite;
     }
 }
 '@

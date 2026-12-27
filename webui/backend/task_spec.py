@@ -3,6 +3,7 @@
 
 本模块只做纯数据/文件校验与归档处理，绝不执行任何上传包内的脚本。
 """
+import fnmatch
 import io
 import json
 import os
@@ -11,6 +12,7 @@ import shutil
 import tarfile
 import time
 import zipfile
+import zlib
 
 SPEC_SCHEMA = 'atomflow.task.v1'
 MAX_FILE_BYTES = 64 * 1024 * 1024
@@ -409,16 +411,27 @@ def sync_filter(paths, extra_patterns=None):
     return {'included': included, 'excluded': excluded}
 
 
-def scan_tar_restricted(tar_path, extra_patterns=None):
+def scan_tar_restricted(tar_path, extra_patterns=None, excluded=()):
     bad = []
     try:
         with tarfile.open(tar_path, 'r:gz') as tf:
-            for member in tf:
+            for count, member in enumerate(tf, 1):
+                if count > MAX_FILES or member.offset_data + member.size > MAX_TOTAL_BYTES:
+                    return ['报告展开后超过安全上限']
                 nm = safe_rel_path(member.name) if member.name not in ('.', './') else '.'
                 if (not (member.isfile() or member.isdir()) or is_restricted(nm, extra_patterns)
+                        or any(fnmatch.fnmatchcase(nm, pat) for pat in excluded)
                         or nm.lower().endswith(('.tar.gz', '.zip', '.tgz', '.tar', '.7z', '.rar'))):
                     bad.append(nm)
-    except (OSError, EOFError, tarfile.TarError, SpecError):
+            # Tar iteration stops at the first end marker. Verify gzip integrity
+            # and reject further payloads after the tar padding.
+            while True:
+                padding = tf.fileobj.read(65536)
+                if not padding:
+                    break
+                if padding.strip(b'\0') or tf.fileobj.tell() > MAX_TOTAL_BYTES:
+                    return ['报告末尾存在额外数据或展开后超过安全上限']
+    except (OSError, EOFError, tarfile.TarError, SpecError, zlib.error):
         return ['无法验证报告']
     return bad
 

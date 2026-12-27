@@ -1,6 +1,6 @@
 # AtomFlow Beta
 
-**版本：v1.0.0-beta.2（Beta 测试版）**
+**版本：v1.0.0-beta.3（Beta 测试版）**
 
 AtomFlow 是一个通用科研计算任务管理工具：支持 Windows 桌面应用与本地 Web UI，通过 SSH/SFTP 管理远程集群上的个人工作空间、计算任务、资源监控与结果归档。本 Beta 版本面向课题组/个人自建集群场景，默认只监听本机回环地址 `127.0.0.1:8765`。
 
@@ -23,7 +23,7 @@ AtomFlow 是一个通用科研计算任务管理工具：支持 Windows 桌面�
 ```
 AtomFlow/
 ├─ README.md                 # 本文件
-├─ VERSION                   # 1.0.0-beta.2
+├─ VERSION                   # 1.0.0-beta.3
 ├─ config.example.json       # 配置模板（复制为 config.json 后填写，自行保留）
 ├─ hf.ps1 / hf.cmd           # PowerShell 命令行助手（标准计算包、登录、同步等）
 ├─ _hfssh.cs                 # SSH.NET + 主机指纹校验 + SFTP 工具类
@@ -42,7 +42,7 @@ AtomFlow/
 
 ### 1. 安装桌面版（推荐）
 
-从 [Releases](https://github.com/linxuan-260/AtomFlow/releases/tag/v1.0.0-beta.2) 下载 **`AtomFlow-Setup-1.0.0-beta.2.exe`** 并双击安装。安装程序仅写入当前用户目录（默认 `%LOCALAPPDATA%\Programs\AtomFlow`），创建桌面/开始菜单快捷方式与卸载入口，不请求管理员权限。
+从 [Releases](https://github.com/linxuan-260/AtomFlow/releases/tag/v1.0.0-beta.3) 下载 **`AtomFlow-Setup-1.0.0-beta.3.exe`** 并双击安装。安装程序仅写入当前用户目录（默认 `%LOCALAPPDATA%\Programs\AtomFlow`），创建桌面/开始菜单快捷方式与卸载入口，不请求管理员权限。
 
 - 自带 PyInstaller 打包的 Python 运行时与 SSH 组件（`runtime/ssh` 中随包携带 Posh-SSH / SSH.NET），**不需要** Python、pip、Git、PowerShell Posh-SSH 模块。
 - 不安装系统级 Python，不覆盖或修改电脑已有 Python / Anaconda，不修改 PATH。
@@ -78,7 +78,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./desktop/build_installer.ps
 ## 结果下载与 GitHub 推送
 
 - **任意格式输出文件**：任务卡片「下载 / 推送结果…」打开 SFTP 结果浏览器，可浏览任意后缀的远程输出文件/目录并多选、按规则匹配或选择推荐项；本地下载保留目录结构，不要求 `report.tar.gz`。
-- **下载后推送 GitHub**：在结果浏览器勾选「下载后同时推送到 GitHub（可选，仍需预览确认）」，点击下载后会自动生成 GitHub 上传预览；也可不下载只点击「仅预览 GitHub 上传（不下载）」。预览会列出允许/排除文件；必须人工勾选确认后才会打包为 `report.tar.gz` 并推送。
+- **上传 GitHub**。在结果浏览器选择文件，点击「预览 GitHub 上传」，也可勾选下载后预览。检查允许列表与排除原因，核对内容后勾选确认才会推送。
+- **已有报告**。单独选中一个不超过 5 MiB 的 `.tar.gz` 或 `.tgz` 文件。预览会临时下载并检查包内路径，确认时重新校验内容是否变化。通过后以 `report.tar.gz` 保存原始字节。与其他文件混选时会排除压缩包。文件名检查无法识别正文中的敏感信息。
 - **标准计算包**：计算结果页「拉取结果」旁有「拉取后同时推送 GitHub」选项，默认不勾选；不勾选时只下载本地，推送由你显式选择。
 - **安全检查**：POTCAR、凭据、密钥、匹配排除规则的文件以及嵌套归档（zip/tar/tgz/tar.gz/7z/rar）和超过 5 MiB 的报告不会上传；GitHub 为可选功能，未配置仓库/未安装 Git 时仍可使用本地下载与浏览。
 
@@ -89,6 +90,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./desktop/build_installer.ps
 - 支持例如 `results`、`archive/results`、`A/B/计算结果`；留空、`.` 或 `/` 表示直接上传到仓库根目录。每个服务器配置独立保存：已有旧配置保留原上传目录（默认 `计算结果` 兼容旧仓库），新建配置默认 `results`。
 - 推送路径为 `<上传目录>/<任务名>/<时间>/report.tar.gz`（同时写 `metadata.json`）；若目标目录已有不同结果，会拒绝覆盖并提示，不会破坏已有文件。
 - 标准计算包批量同步与 SFTP 结果浏览器发布都使用该配置；GitHub 仍为可选功能。
+
+## 从 GitHub 提交不同格式的计算包
+
+打开「标准计算包（GitHub，可选）」，按仓库路径选择 `scripts/` 下的 ZIP，点击「提交任务」。AtomFlow 从本机 Git 缓存读取列表所示的提交版本，打开配置窗口，不执行脚本。同步失败时请先核对缓存版本。
+
+- 有 `atomflow.json` 时优先采用文件中的设置。旧包保留原有启动参数。无配置时列出 `.sh` 和 `.py` 脚本，选择候选项后请核对参数。找不到脚本时直接填写命令即可。
+- 核对任务名、命令、CPU 核数和 GPU 块数（当前支持 0 或 1）。例如需要 full 参数时填 `bash start.sh full`。只运行可信的计算包。选择在线计算节点，点击「资源检查」，再核对命令并确认提交。修改参数后需重新检查。
+- 可勾选在本机记住设置。成功提交后，按服务器配置、仓库、分支和文件路径保存任务名、命令与 CPU/GPU 数量。命令以明文保存在本机，请勿包含凭据。ZIP 内容变化后不自动套用旧配置。每次仍需选择节点并确认。
+- ZIP 按本地上传的规则校验。与包同名的单层外目录或包含配置的单层外目录会被展开。无效配置请修正后重新打包。导入后的草稿独立于本地上传草稿，提交使用已预览的副本。
 
 ## 通用任务与 atomflow.json
 
@@ -120,10 +130,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./desktop/build_installer.ps
 
 ## Beta 说明
 
-- 当前版本为 `v1.0.0-beta.2`，接口、界面与配置格式可能在后续版本调整。
+- 当前版本为 `v1.0.0-beta.3`，接口、界面与配置格式可能在后续版本调整。
 - 问题反馈请通过仓库 Issues 提交，请勿在 Issue 中粘贴真实服务器地址、账号、密码、主机指纹或科研数据。
 
-## Beta 2 组内验收
+## Beta 3 组内验收
 
 本版保留个人工作空间。升级时请同时更新桌面程序、`_hfssh.cs` 和 `hf.ps1`，保留本机的服务器配置、凭据和历史记录。旧版任务不会自动补写退出码。
 
@@ -141,3 +151,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./desktop/build_installer.ps
 2. 在获准的测试节点用两个无科研数据的短脚本验证正常和非零退出。检查 PID、日志、退出码和重启应用后的状态。重复点击提交不能产生两个任务。
 3. 检查已占用 GPU 的提醒并取消提交。核对同一账号下的其他计算进程也会触发提醒。
 4. 用临时结果目录测试 SFTP 单文件、单文件夹及同名任务下载。确认下载时不会推送。使用专用测试仓库核对预览、上传范围和推送失败提示。
+
+## 在远程目录运行 Python 后处理脚本
+
+在「远程文件」中打开自己的工作目录，点击可信的 .py 文件旁的「运行」。选择在线计算节点，参数每行一个，例如与脚本同目录的 dump.xyz，也可填写计算节点能访问的绝对路径。无需添加引号，参数不会按 Shell 命令展开。检查预览中的目录、节点和命令后再确认。
+
+脚本使用计算节点环境中的 python3 后台运行，工作目录为当前远程目录。仅适合允许直接运行的 CPU 后处理，默认隐藏 CUDA 设备。脚本拥有当前服务器账号的权限，可能修改已有文件。关闭窗口不会停止脚本。
+
+点击「刷新日志」查看最近 8 KiB 输出。重新打开时，刷新目录，点击对应 atomflow-*.log 旁的「日志」，选择原节点查看。exit=0 表示进程正常退出，仍应核对脚本输出。未收到启动确认时先检查日志，避免重复运行。刷新目录后可下载结果。此类运行暂不进入任务列表。

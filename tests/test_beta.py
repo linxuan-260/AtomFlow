@@ -66,7 +66,7 @@ class Beta(unittest.TestCase):
             body = tpl.replace('{{DIR}}', shlex.quote(d.name)).replace('{{B64}}', cmd)
             # Binary stdin keeps LF line endings on Windows.
             result = subprocess.check_output(
-                ['bash', '-s'], cwd=self.tmp, input=body.encode('utf-8')
+                [shutil.which('bash') or 'bash', '-s'], cwd=self.tmp, input=body.encode('utf-8')
             ).decode('utf-8')
             self.assertRegex(result, r'^PID=\d+')
             flag = d / '.atomflow-exit'
@@ -144,7 +144,52 @@ class Beta(unittest.TestCase):
                 self.assertIsNotNone(plan)
                 script = self.extract(z) / plan['script']
                 self.assertIn(plan['arg'], script.read_text(encoding='utf-8-sig'))
-                subprocess.run(['bash', '-n'], input=script.read_bytes(), check=True)
+                subprocess.run([shutil.which('bash') or 'bash', '-n'], input=script.read_bytes(), check=True)
+
+    @patch('archive_git.publish', return_value='ok')
+    def test_publish_existing_report(self, publish):
+        s = self.s
+        path = 'run_full_123/sample_report.tar.gz'
+        task = dict(name='sample', taskUuid='abc', dir='/sample',
+                    spec={'type': 'custom', 'files': {'sync_exclude': ['internal/*']}})
+        s._task_for_files = lambda *args: task
+        s._git_config = lambda: dict(repo='test/project', branch='main', repoDir=str(self.tmp))
+        s._local_result_root = lambda: str(self.tmp)
+        source = self.tmp / 'original.tar.gz'
+        s._expand_remote_files = lambda *_: [dict(path=path, size=source.stat().st_size)]
+
+        def download(task, files, dest):
+            (dest / path).parent.mkdir(parents=True)
+            shutil.copyfile(source, dest / path)
+
+        s._download_flat = download
+        for filename in ('POTCAR', 'other.zip', 'internal/data', '../outside'):
+            with tarfile.open(source, 'w:gz') as tar:
+                tar.addfile(tarfile.TarInfo(filename))
+            preview = s.github_preview('sample', 'abc', [path])
+            self.assertEqual(preview['includedCount'], 0)
+            self.assertTrue(preview['excluded'][0]['reason'])
+        with tarfile.open(source, 'w:gz') as tar:
+            tar.addfile(tarfile.TarInfo('results.csv'))
+        original = source.read_bytes()
+        source.write_bytes(original[:-4])
+        self.assertFalse(s.github_preview('sample', 'abc', [path])['included'])
+        source.write_bytes(original)
+        self.assertFalse(s.github_preview('sample', 'abc', [path, 'other'])['included'])
+        preview = s.github_preview('sample', 'abc', [path])
+        self.assertEqual(preview['includedCount'], 1)
+        # Alter only gzip mtime, keeping the same length and a valid archive.
+        changed = bytearray(original)
+        changed[4] ^= 1
+        source.write_bytes(changed)
+        self.assertFalse(s.github_publish('sample', 'abc', [path], None, preview['token'], True)['ok'])
+        publish.assert_not_called()
+        source.write_bytes(original)
+        preview = s.github_preview('sample', 'abc', [path])
+        result = s.github_publish('sample', 'abc', [path], None, preview['token'], True)
+        self.assertTrue(result['ok'], result)
+        publish.assert_called_once()
+        self.assertEqual(publish.call_args.args[1][0].read_bytes(), original)
 
     def test_single_file_and_publish_scope(self):
         s = self.s
@@ -188,7 +233,7 @@ class Beta(unittest.TestCase):
         guard = script.split("$guard = @'", 1)[1].split("'@", 1)[0].replace('{{APPROVED}}', '12')
         for fake, code in [('echo 12', 0), ('echo 13', 1), ('return 1', 1)]:
             body = 'nvidia-smi() { ' + fake + '; }\n' + guard + '\nexit 0'
-            r = subprocess.run(['bash', '-s'], input=body.encode('utf-8'), capture_output=True)
+            r = subprocess.run([shutil.which('bash') or 'bash', '-s'], input=body.encode('utf-8'), capture_output=True)
             self.assertEqual(r.returncode, code, r.stderr)
 
     def test_custom_end_to_end_without_ssh(self):

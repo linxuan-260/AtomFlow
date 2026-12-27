@@ -1,0 +1,62 @@
+name: Windows installer
+on:
+  push:
+    branches: ['release/beta3']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install build dependencies
+        run: python -m pip install -r desktop/requirements-desktop.txt
+      - name: Test with Git for Windows Bash
+        run: |
+          $env:Path = "C:\Program Files\Git\bin;" + $env:Path
+          python -c "import shutil, subprocess; subprocess.run([shutil.which('bash'),'--version'],check=True)"
+          python -m unittest discover -s tests
+      - run: node --test tests/submission_feedback.test.js
+      - name: Include dependency notices
+        run: python desktop/collect_notices.py
+      - name: Build and verify installation
+        shell: powershell
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          & .\desktop\build_installer.ps1
+          Set-Location $env:GITHUB_WORKSPACE
+          $setup = Resolve-Path "desktop/dist/AtomFlow-Setup-$version.exe"
+          $dest = Join-Path $env:RUNNER_TEMP 'TestAtomFlow'
+          $install = Start-Process -FilePath $setup -ArgumentList "/S /DIR=$dest" -PassThru -Wait
+          if ($install.ExitCode -ne 0) { throw 'Installation failed' }
+          foreach ($file in 'VERSION','LICENSE','THIRD_PARTY_NOTICES.md','_hfssh.cs','hf.ps1') {
+            if ((Get-FileHash "$dest/$file").Hash -ne (Get-FileHash $file).Hash) { throw "Mismatch: $file" }
+          }
+          $env:HF_WEB_MOCK = '1'
+          $test = Start-Process "$dest/AtomFlow.exe" -ArgumentList '--self-test' -PassThru -Wait
+          if ($test.ExitCode -ne 0) { throw 'Self-test failed' }
+          Get-FileHash $setup
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-setup
+          path: desktop/dist/AtomFlow-Setup-*.exe
+          if-no-files-found: error
+
+      - name: Stage verified installer as a draft
+        if: github.event_name == 'push' && github.ref == 'refs/heads/release/beta3' && github.repository == 'linxuan-260/AtomFlow'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content VERSION -Raw).Trim()
+          $name = "AtomFlow-Setup-$version.exe"
+          Set-Location desktop/dist
+          $hash = (Get-FileHash $name).Hash.ToLower()
+          "$hash  $name" | Set-Content SHA256SUMS.txt -Encoding ascii
+          gh release create "v$version" $name SHA256SUMS.txt --draft --prerelease --target "$env:GITHUB_SHA" --title "AtomFlow v$version" --notes "Windows x64 beta"

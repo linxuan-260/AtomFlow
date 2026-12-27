@@ -167,6 +167,14 @@ def api_servers_delete(sid: str):
 # --------------------------------------------------------------------------
 # 通用计算任务：本地文件夹/ZIP/Shell 上传草稿、atomflow.json、自定义提交
 # --------------------------------------------------------------------------
+@app.post('/api/packages/draft')
+def api_git_draft(body: dict):
+    try:
+        return _svc().git_draft(str(body.get('path') or ''), str(body.get('commit') or ''))
+    except Exception as exc:
+        return {'ok': False, 'error': '读取计算包失败：' + str(exc)}
+
+
 @app.post('/api/uploads/init')
 def api_upload_init(body: dict):
     try:
@@ -308,6 +316,150 @@ def api_workspace_state():
     return workspace.state(_svc())
 
 
+def _file_action(action, **payload):
+    return ps_bridge.run_ps(action, timeout=1800 if action == 'ws_download' else 150,
+                            extra_env={'HF_WS_PAYLOAD_B64': workspace._b64_json(payload)})
+
+
+def _valid_remote_file_name(name):
+    """远程条目名校验；同时拒绝 Windows 无法安全保存的名字、保留设备名与控制字符。"""
+    if not isinstance(name, str) or not name or len(name) > 255 or name in ('.', '..'):
+        return False
+    if any(ord(c) < 32 or c in '/\\:*?"<>|' for c in name):
+        return False
+    if name.endswith(' ') or name.endswith('.'):
+        return False
+    stem = name.split('.')[0].upper()
+    if stem in ('CON', 'PRN', 'AUX', 'NUL') or (len(stem) == 4 and stem[:3] in ('COM', 'LPT') and stem[3] in '123456789'):
+        return False
+    return True
+
+
+# One-use previews bind the exact invocation to the current server profile.
+import secrets
+import shlex
+import threading
+
+_script_previews = {}
+_script_lock = threading.Lock()
+
+
+def _script_request(svc, operation, path, name, body):
+    import re
+    node = body.get('node')
+    info = svc.info()
+    if (not isinstance(node, str) or not re.fullmatch(r'node\d{2,3}', node)
+            or node == info.get('auth', {}).get('host')
+            or node not in info.get('config', {}).get('allowedNodes', [])):
+        raise HTTPException(400, '请选择白名单内的计算节点')
+    cwd = 'cd -- ' + shlex.quote(path) + ' || exit 1\n'
+    if operation == 'log':
+        if not re.fullmatch(r'atomflow-[a-f0-9]{24}\.log', name):
+            raise HTTPException(400, '请选择脚本运行日志')
+        script = cwd + f'test -f {name} && test ! -L {name} && tail -c 8192 -- {name}'
+    else:
+        args = body.get('args', [])
+        if (not name.endswith('.py') or not isinstance(args, list) or len(args) > 64
+                or any(not isinstance(a, str) or not a or any(ord(c) < 32 for c in a) for a in args)
+                or len(str(args).encode()) + len(path.encode()) > 4096):
+            raise HTTPException(400, '仅支持 .py 文件和每行一个的普通参数')
+        command = shlex.join(['python3', '-u', './' + name, *args])
+        key = (auth.get_auth().profile_id, node, path, command)
+        now = time.monotonic()
+        with _script_lock:
+            for token in list(_script_previews):
+                if _script_previews[token][0] <= now:
+                    del _script_previews[token]
+            if operation == 'preview':
+                if len(_script_previews) >= 64:
+                    raise HTTPException(429, '请稍后重试')
+                token = secrets.token_hex(16)
+                log = 'atomflow-' + secrets.token_hex(12) + '.log'
+                _script_previews[token] = (now + 120, key, log)
+                return dict(token=token, command=command, log=log)
+            entry = _script_previews.pop(str(body.get('token')), None)
+            if not entry or entry[1] != key or body.get('confirm') is not True:
+                raise HTTPException(409, '确认已失效，请重新预览')
+            log = entry[2]
+        target = shlex.quote('./' + name)
+        worker = command + '\nrc=$?\nprintf "\\n[AtomFlow] exit=%s\\n" "$rc"\nexit "$rc"'
+        script = cwd + f"""umask 077
+set -C
+test -f {target} && test ! -L {target} && test -r {target} || exit 2
+command -v python3 >/dev/null && command -v nohup >/dev/null || exit 3
+exec 3>{log} || exit 4
+CUDA_VISIBLE_DEVICES='' nohup bash -c {shlex.quote(worker)} </dev/null >&3 2>&1 3>&- &
+echo PID=$!
+"""
+    return ps_bridge.run_ps('files_python', node=node, timeout=60,
+                            extra_env={'HF_WS_PAYLOAD_B64': workspace._b64_json({'script': script})})
+
+
+@app.post('/api/files/{operation}')
+def manage_files(operation: str, body: dict, request: Request):
+    import base64
+    import posixpath
+    import shutil
+    import tempfile
+
+    if request.headers.get('x-atomflow-files') != '1':
+        raise HTTPException(403, '请从远程文件窗口操作')
+    svc = _svc()
+    if auth.get_auth().offline or getattr(svc, 'mock', False):
+        raise HTTPException(403, '请连接真实服务器后操作')
+    path = body.get('path')
+    if not path and operation == 'list':
+        try:
+            path = workspace.browse_remote(svc).get('path')
+        except Exception:
+            # 未配置工作空间或工作空间路径不可用时，独立文件管理器仍可从根目录开始。
+            path = '/'
+    if (not isinstance(path, str) or not path.startswith('/') or '..' in path.split('/')
+            or any(ord(c) < 32 for c in path)):
+        raise HTTPException(400, '请输入远程绝对目录')
+    path = posixpath.normpath('/' + path.lstrip('/'))
+    if operation == 'list':
+        result = _file_action('ws_list', taskDir=path, relPath='')
+        entries = result.get('entries') or []
+        if any(e.get('single') for e in entries):
+            raise HTTPException(400, '请输入目录路径')
+        return {'path': path, 'parent': posixpath.dirname(path),
+                'entries': sorted(entries, key=lambda e: (e['type'] != 'dir', e['name'].casefold()))}
+
+    name = body.get('name')
+    if not _valid_remote_file_name(name):
+        raise HTTPException(400, '文件名无效（不支持路径分隔符、Windows 非法字符或保留设备名）')
+    if operation in ('preview', 'run', 'log'):
+        return _script_request(svc, operation, path, name, body)
+    if operation == 'download':
+        root = Path.home() / 'Downloads' / 'AtomFlow'
+        root.mkdir(parents=True, exist_ok=True)
+        dest = tempfile.mkdtemp(dir=str(root), prefix='transfer-')
+        try:
+            return _file_action('ws_download', taskDir=path, files=[name], destDir=dest)
+        except Exception:
+            try:
+                shutil.rmtree(dest)
+            except Exception:
+                pass
+            raise
+    if operation != 'upload':
+        raise HTTPException(404, '未知操作')
+    try:
+        data = base64.b64decode(body.get('data'), validate=True)
+    except (TypeError, ValueError):
+        raise HTTPException(400, '文件内容无效')
+    if len(data) > 16 * 1024 * 1024:
+        raise HTTPException(413, '单文件上传上限为 16 MiB')
+    with tempfile.TemporaryDirectory() as temp:
+        local = Path(temp) / 'payload.bin'
+        local.write_bytes(data)
+        try:
+            return _file_action('files_put', local=str(local), remote=posixpath.join(path, name))
+        except ps_bridge.PsError as exc:
+            raise HTTPException(409, '上传未确认，请刷新检查同名文件、目录权限和连接。' + str(exc)) from exc
+
+
 @app.post('/api/workspace/browse')
 def api_workspace_browse(body: dict):
     try:
@@ -376,8 +528,8 @@ def set_settings(patch: dict):
 # --------------------------------------------------------------------------
 
 @app.get('/api/nodes')
-def api_nodes():
-    return _svc().nodes()
+def api_nodes(force: int = 0):
+    return _svc().nodes(force=bool(force))
 
 
 @app.get('/api/nodes/{node}/top')
@@ -409,10 +561,10 @@ def api_gpu():
 
 
 @app.get('/api/overview')
-def api_overview():
+def api_overview(force: int = 0):
     svc = _svc()
-    nd = svc.nodes()
-    tasks = svc.tasks()
+    nd = svc.nodes(force=bool(force))
+    tasks = svc.tasks(force=bool(force))
     info = svc.info()
     nodes = nd.get('nodes', [])
     online = [n for n in nodes if n.get('online')]

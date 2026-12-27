@@ -8,5 +8,8 @@
 | Element Plus | [2.9.1](https://github.com/element-plus/element-plus/tree/2.9.1) | [MIT](licenses/element-plus.txt) |
 | Apache ECharts | [5.5.1](https://github.com/apache/echarts/tree/5.5.1) | [Apache-2.0 及附带声明](licenses/echarts.txt)、[NOTICE](licenses/echarts-notice.txt) |
 | Posh-SSH | [4.0.0](https://github.com/darkoperator/Posh-SSH/tree/v4.0.0) | [BSD-3-Clause](licenses/posh-ssh.txt) |
+| SSH.NET | [2025.1.0](https://github.com/sshnet/SSH.NET) | [MIT](licenses/sshnet.txt) |
+| BouncyCastle.Cryptography | [2.6.2](https://github.com/bcgit/bc-csharp) | [MIT](licenses/bouncycastle.txt) |
+| .NET 运行库组件 | [dotnet/runtime](https://github.com/dotnet/runtime) | [MIT](licenses/dotnet.txt) |
 
-以上仅列出已核对的直接组件。构建 Windows 发行包时还须按实际版本核对 Python 运行时、PyInstaller、Python 依赖、WebView2 SDK、SSH.NET、BouncyCastle 和其他随包程序集的许可与再分发要求。应随包提供所需的版权声明、许可全文及其他材料。
+Windows 安装版在 licenses/python 下附带 Python 许可、构建环境包版本及各发行包所附的许可与声明文件。该清单包含构建工具。PyInstaller 的许可包含对打包应用的例外条款。
