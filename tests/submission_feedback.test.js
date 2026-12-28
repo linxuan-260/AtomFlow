@@ -160,3 +160,13 @@ test('new profile covers node04 through node20 and preserves existing lists', ()
   assert.equal(nodes.at(-1), 'node20');
   assert.equal(ui.blankServer({nodes:['node07']}).nodesText, 'node07');
 });
+
+test('lite mode is opt-in and can be switched off', () => {
+  const prefs = new Map();
+  const ui = fixture(null, { setItem: (k, v) => prefs.set(k, v) });
+  ui.entered = false;
+  ui.setLite(true);
+  assert.equal(prefs.get('af_lite'), '1');
+  ui.setLite(false);
+  assert.equal(prefs.get('af_lite'), '0');
+});

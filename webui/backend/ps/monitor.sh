@@ -4,7 +4,9 @@ account=$(id -un) || exit 1
 printf 'ACCOUNT|%s\n' "$account"
 if [ "{{MODE}}" = auto ] && command -v sinfo >/dev/null && command -v squeue >/dev/null; then
     if nodes=$(timeout 6 sinfo -Nh -o '%N|%T|%C|%m|%G' 2>/dev/null) &&
-       jobs=$(timeout 6 squeue -h -u "$account" -o '%i|%T|%M|%L|%N|%C|%j' 2>/dev/null) && [ -n "$nodes" ]; then
+       jobs=$(timeout 6 squeue -h -u "$account" -o '%i|%T|%M|%L|%N|%C|%j' 2>/dev/null) &&
+       printf '%s\n' "$nodes" | awk -F'|' 'NF >= 5 && $1 != "" && $3 ~ /^[0-9]+\// {ok=1} END {exit !ok}' &&
+       printf '%s\n' "$jobs" | awk -F'|' 'NF && NF < 7 {exit 1}'; then
         echo 'MODE|slurm'
         printf '%s\n' "$nodes" | sed '/^$/d;s/^/NODE|/'
         printf '%s\n' "$jobs" | sed '/^$/d;s/^/JOB|/'

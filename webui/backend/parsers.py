@@ -642,7 +642,8 @@ def parse_monitor(raw):
                     continue
                 key = (node, group, program, folder)
                 row = groups.setdefault(key, dict(nodes=node, id=group, name=folder or '—',
-                                                  program=program, count=0, age=0))
+                                                  program=program, count=0, age=0, pids=[]))
+                row['pids'].append(pid)
                 row['count'] += 1
                 row['age'] = max(row['age'], int(age))
     if not result['mode']:
