@@ -28,7 +28,11 @@ jobs:
         shell: powershell
         run: |
           & ./tests/submit_bridge.ps1
+      - name: Compile SSH.NET bindings without the test stub
+        shell: powershell
+        run: |
           $ssh = (Resolve-Path 'desktop/vendor/ssh/Posh-SSH/4.0.0/Assembly/Renci.SshNet.dll').Path
+          [void][Reflection.Assembly]::LoadFrom($ssh)
           Add-Type -Path ./_hfssh.cs -ReferencedAssemblies @($ssh, "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/netstandard.dll")
       - name: Include dependency notices
         run: python desktop/collect_notices.py
