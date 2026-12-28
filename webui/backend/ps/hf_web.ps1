@@ -770,6 +770,12 @@ echo '[incoming]'; ls -1t '{{BASE}}/{{INC}}' 2>/dev/null | head -30
             Emit @{ ok = $true; data = @{ ok = $true } }
         }
 
+        'files_browse' {
+            $auth = Get-SftpAuth
+            [HfSsh]::BrowsePipe = $true
+            $null = Get-SftpLines '/' $auth
+        }
+
         'ws_list' {
             $p = Get-WsPayload
             $taskDir = [string]$p.taskDir

@@ -14,6 +14,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 import auth
 import profiles
@@ -62,6 +63,8 @@ async def loopback_guard(request: Request, call_next):
                     return JSONResponse({'detail': '当前为离线模式，仅可查看本地历史任务与计算结果', 'code': 'OFFLINE'}, status_code=403)
             elif not am.logged_in:
                 return JSONResponse({'detail': '未登录，请先连接服务器', 'code': 'UNAUTHENTICATED'}, status_code=401)
+    if request.method != 'GET' and path.startswith(('/api/auth/', '/api/servers')):
+        await run_in_threadpool(ps_bridge.browser.close)
     resp = await call_next(request)
     resp.headers['Cache-Control'] = 'no-store'
     resp.headers['X-Content-Type-Options'] = 'nosniff'
@@ -407,19 +410,32 @@ def manage_files(operation: str, body: dict, request: Request):
     svc = _svc()
     if auth.get_auth().offline or getattr(svc, 'mock', False):
         raise HTTPException(403, '请连接真实服务器后操作')
+    token = body.get('browser')
+    if token is not None and (not isinstance(token, str) or len(token) != 32 or not token.isalnum()):
+        raise HTTPException(400, '文件窗口标识无效')
+    if operation == 'close' and token:
+        ps_bridge.browser.close(token)
+        return {'ok': True}
     path = body.get('path')
-    if not path and operation == 'list':
+    if not path and operation == 'list' and not token:
         try:
             path = workspace.browse_remote(svc).get('path')
         except Exception:
             # 未配置工作空间或工作空间路径不可用时，独立文件管理器仍可从根目录开始。
             path = '/'
+    home = operation == 'list' and token and path == ''
+    if home:
+        path = '/'
     if (not isinstance(path, str) or not path.startswith('/') or '..' in path.split('/')
             or any(ord(c) < 32 for c in path)):
         raise HTTPException(400, '请输入远程绝对目录')
     path = posixpath.normpath('/' + path.lstrip('/'))
     if operation == 'list':
-        result = _file_action('ws_list', taskDir=path, relPath='')
+        if token:
+            result = ps_bridge.browser.listing(auth.get_auth().profile_id, token, '' if home else path)
+            path = result['path']
+        else:
+            result = _file_action('ws_list', taskDir=path, relPath='')
         entries = result.get('entries') or []
         if any(e.get('single') for e in entries):
             raise HTTPException(400, '请输入目录路径')

@@ -11,7 +11,7 @@ function fixture(fetch, localStorage) {
   const messages = [];
   const notify = message => messages.push(message);
   vm.runInNewContext(source, {
-    fetch, localStorage, window: {},
+    fetch, localStorage, crypto: require('node:crypto').webcrypto, window: {},
     Vue: { createApp(app) { methods = app.methods; return { use() {}, mount() {} }; } },
     ElementPlus: { ElMessage: { success: notify, error: notify, info: notify } }
   });
@@ -169,4 +169,32 @@ test('lite mode is opt-in and can be switched off', () => {
   assert.equal(prefs.get('af_lite'), '1');
   ui.setLite(false);
   assert.equal(prefs.get('af_lite'), '0');
+});
+
+test('file browser caches navigation, bypasses on refresh and rejects late results', async () => {
+  const calls = [];
+  let release;
+  const ui = fixture(async (url, opts) => {
+    calls.push(url);
+    const path = JSON.parse(opts.body).path || '/home';
+    if (path === '/slow') await new Promise(r => {release = r;});
+    return response({path, entries:[], parent:'/'});
+  });
+  ui.sftp = {cache:new Map()};
+  await ui.manageRemote('open');
+  await ui.manageRemote('list','/home/child');
+  await ui.manageRemote('list','/home');
+  assert.equal(calls.length,2);
+  await ui.manageRemote('refresh','/home');
+  assert.equal(calls.length,3);
+  ui.sftp.cache.get('/home').at -= 16000;
+  await ui.manageRemote('list','/home');
+  assert.equal(calls.length,4);
+  const slow = ui.manageRemote('list','/slow');
+  ui.closeRemote();
+  release();
+  await slow;
+  assert.equal(calls.at(-1),'/api/files/close');
+  assert.equal(ui.sftp.cache.size,0);
+  assert.equal(ui.sftp.path,'');
 });

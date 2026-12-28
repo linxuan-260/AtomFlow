@@ -112,7 +112,7 @@
         wsWizard: { visible: false, mode: 'first', nickname: '', identifier: '', personalDir: '', localResultDir: '',
                     relink: false, needsRelink: false, existing: null, saving: false, error: '' },
         pyRun: {visible:false, node:'', args:''},
-        sftp: {visible:false, busy:false, input:'', path:'', parent:'', entries:[], notice:'', error:''},
+        sftp: {visible:false, browser:null, cache:new Map(), busy:false, input:'', path:'', parent:'', entries:[], notice:'', error:''},
         wsBrowser: { visible: false, path: '', parent: '', entries: [], roots: [], loading: false, error: '', newName: '' },
         localBrowser: { visible: false, path: '', parent: '', roots: [], entries: [], loading: false, error: '' },
         wsScopeOnly: true,
@@ -312,9 +312,26 @@
           r.error = (body.confirm ? '启动未确认，请先检查日志，避免重复运行。' : '') + e.message;
         } finally { r.busy = false; }
       },
+      closeRemote() {
+        const f = this.sftp, browser = f.browser;
+        f.browser = null;
+        f.cache.clear();
+        f.path = f.input = f.parent = f.notice = f.error = '';
+        f.entries = [];
+        f.visible = f.busy = false;
+        if (browser) api('/api/files/close', {method:'POST', keepalive:true,
+          headers:{'Content-Type':'application/json','X-AtomFlow-Files':'1'},
+          body:JSON.stringify({browser})}).catch(() => {});
+      },
       async manageRemote(op, arg) {
         const f = this.sftp;
         if (f.busy) return;
+        if (op === 'open') {
+          this.closeRemote();
+          f.browser = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('');
+        }
+        const browser = f.browser;
+        if (!browser) return;
         const call = (action, body) => api('/api/files/' + action, {
           method: 'POST', headers: {'Content-Type':'application/json','X-AtomFlow-Files':'1'},
           body: JSON.stringify(body)
@@ -327,11 +344,12 @@
             f.visible = true;
             f.path = f.input = path = '';
             f.entries = [];
-          } else if (op === 'list') {
+          } else if (op === 'list' || op === 'refresh') {
             path = arg;
           } else if (op === 'download') {
             if (!window.confirm('下载到本机 Downloads/AtomFlow？文件夹将递归下载。\\n' + arg)) return;
             const result = await call(op, {path, name:arg});
+            if (browser !== f.browser) return;
             f.notice = '已下载至 ' + result.destDir;
             return;
           } else if (op === 'upload') {
@@ -347,24 +365,37 @@
               reader.onerror = () => reject(Error('无法读取文件'));
               reader.readAsDataURL(file);
             });
-            if (!f.visible) return;
+            if (!f.visible || browser !== f.browser) return;
+            f.cache.clear();
             await call(op, {path, name:file.name, data});
+            if (browser !== f.browser) return;
             f.notice = '已上传 ' + file.name;
           }
-          const result = await call('list', {path});
+          const hit = op === 'list' && f.cache.get(path);
+          const cached = hit && Date.now() - hit.at < 15000;
+          if (op === 'refresh') f.cache.delete(path);
+          const result = cached ? hit.result : await call('list', {path, browser});
+          if (browser !== f.browser) return;
+          if (!cached && result.entries.length <= 2000) {
+            f.cache.delete(result.path);
+            if (f.cache.size >= 16) f.cache.delete(f.cache.keys().next().value);
+            f.cache.set(result.path, {at:Date.now(), result});
+          }
           f.path = f.input = result.path;
           f.parent = result.parent;
           f.entries = result.entries;
-          if (op === 'list' && arg === result.path) f.notice = '目录已刷新 · ' + new Date().toLocaleTimeString();
+          if (cached) f.notice = '已显示最近 15 秒内的缓存，点击「打开 / 刷新」获取最新内容';
+          else if (op === 'refresh') f.notice = '目录已刷新 · ' + new Date().toLocaleTimeString();
         } catch (err) {
+          if (browser !== f.browser) return;
           f.input = f.path;
           f.error = err.message;
-        } finally { f.busy = false; }
+        } finally { if (browser === f.browser) f.busy = false; }
       },
       // ---------- auth / login / servers ----------
       resetMainData() {
         this.pyRun.visible = false;
-        this.sftp.visible = false;
+        this.closeRemote();
         this.ov = null; this.monitor = null; this.monitorQuery = ''; this.monitorTab = 'all'; this.monitorMode = 'auto'; this.sessionEpoch++; this.taskHint = '';
         this.nodeData = { nodes: [], disks: [], generated_at: null };
         this.taskData = []; this.pkgData = null; this.resultsData = null; this.historyData = null;
@@ -789,6 +820,7 @@
         if (!p) return;
         if (this.isOffline) { this.prefillLogin(p); await this.leaveMain(''); return; }
         if (this.activeProfile && p.id === this.activeProfile.id) return;
+        this.closeRemote();
         const prevProfileId = this.login.profileId;
         this.prefillLogin(p);
         const j = p.jump || {};
@@ -1838,8 +1870,11 @@
         if (this.entered) { this.auth.loggedIn = false; this.leaveMain('登录状态已失效，请重新连接服务器'); }
       };
       window.addEventListener('hf:unauthorized', this._onUnauthorized);
+      window.addEventListener('pagehide', this.closeRemote);
     },
     beforeUnmount() {
+      window.removeEventListener('pagehide', this.closeRemote);
+      this.closeRemote();
       if (this._timer) clearInterval(this._timer);
       if (this._logTimer) clearInterval(this._logTimer);
       this.stopAtomAnim();
@@ -3251,12 +3286,12 @@
       <el-button type="primary" :disabled="!pyRun.node" :loading="pyRun.busy" @click="pythonAction()">{{ pyRun.log ? '刷新日志' : '预览命令' }}</el-button>
     </template>
   </el-dialog>
-  <el-dialog v-model="sftp.visible" title="远程文件 · SFTP" width="88%" top="6vh" append-to-body destroy-on-close :close-on-click-modal="false">
+  <el-dialog v-model="sftp.visible" @close="closeRemote" title="远程文件 · SFTP" width="88%" top="6vh" append-to-body destroy-on-close :close-on-click-modal="false">
     <div style="display:flex;gap:8px;margin-bottom:12px">
       <el-button :disabled="sftp.busy" @click="manageRemote('list','')">起始目录</el-button>
       <el-button :disabled="sftp.busy || !sftp.path || sftp.path==='/'" @click="manageRemote('list',sftp.parent)">上一级</el-button>
-      <el-input v-model="sftp.input" :disabled="sftp.busy" placeholder="输入远程绝对目录，回车打开" @keyup.enter="manageRemote('list',sftp.input)" />
-      <el-button :loading="sftp.busy" @click="manageRemote('list',sftp.input)">打开 / 刷新</el-button>
+      <el-input v-model="sftp.input" :disabled="sftp.busy" placeholder="输入远程绝对目录，回车打开" @keyup.enter="manageRemote('refresh',sftp.input)" />
+      <el-button :loading="sftp.busy" @click="manageRemote('refresh',sftp.input)">打开 / 刷新</el-button>
     </div>
     <div class="small" style="margin-bottom:10px;overflow-wrap:anywhere">当前目录：{{ sftp.path || '未打开' }} · 共享账号下请只操作自己的文件</div>
     <el-table :data="sftp.entries" height="46vh" v-loading="sftp.busy" empty-text="暂无可显示的文件">
