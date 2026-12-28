@@ -105,3 +105,39 @@ echo 'PROC|12|10|80|gpumd|sample'""")
         self.s.nodes.return_value = {'nodes':[self.node]}
         self.assertEqual(self.s.tasks()[0]['status'], 'running')
         self.assertEqual(self.s._probe.call_count, 3)
+
+    def test_selected_node_only(self):
+        self.s._workspace = Mock(return_value=dict(uuid='u', remoteDir='/ws'))
+        self.s.tasks = self.s.nodes = Mock(side_effect=AssertionError('full scan'))
+        raw = '###NODE node20\nHOST=node20\nPHYS=32\nSTAT_OK\n###ENDNODE node20'
+        with patch.object(service.ps_bridge, 'run_ps', return_value={'raw':raw}) as ps, \
+             patch.object(service.workspace, '_remote_ws', return_value={'tasks':[]}) as ws:
+            result = self.s._check_resources('sample', 'node20', {}, ['node04', 'node20'])
+            self.assertTrue(result[0]['online'])
+            self.assertFalse(result[2])
+            ps.assert_called_once_with('nodes', node='node20', timeout=25)
+            self.assertEqual(ws.call_args.args[0]['taskName'], 'sample')
+            self.assertIsNone(self.s._nodes[1])
+
+    def test_duplicate_on_other_node(self):
+        self.s._workspace = Mock(return_value=dict(uuid='u', remoteDir='/ws'))
+        self.s._matching_runs = Mock(return_value=[self.rec, self.rec])
+        self.s._resource_node = Mock(side_effect=lambda n: self.node if n == 'node01' else dict(online=True))
+        self.s._gpu_check = Mock(return_value={'ok':True})
+        check = self.s._check_resources('sample', 'node04', {'gpu':1}, ['node01','node04'])
+        self.assertTrue(check[2])
+        self.assertEqual(self.s._resource_node.call_count, 2)
+        self.s._gpu_check.assert_called_once_with('node04')
+        self.rec['exitCode'] = None
+        self.node['online'] = False
+        with self.assertRaises(ValueError):
+            self.s._check_resources('sample', 'node04', {}, ['node01','node04'])
+
+    def test_lab_nodes(self):
+        import json
+        expected = ['node%02d' % i for i in range(4, 21)]
+        cfg = json.loads((BACK.parents[1]/'config.example.json').read_text(encoding='utf-8-sig'))
+        self.assertEqual(cfg['allowedNodes'], expected)
+        with patch.object(app, '_svc', return_value=Mock(mock=True)):
+            for mode in ['auto','ssh']:
+                self.assertEqual([r['node'] for r in app.api_monitor(mode)['nodes']], expected)

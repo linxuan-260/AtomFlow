@@ -543,10 +543,15 @@ PYEOF
         }
 
         'nodes' {
-            $nl = ($Nodes -join ' ')
+            if ($Node) {
+                Assert-Node
+                $nl = $Node
+            } else {
+                $nl = ($Nodes -join ' ')
+            }
             $tpl = @'
 NODES="{{NODES}}"
-T=$(mktemp -d); i=0
+T=$(mktemp -d) || exit 1; i=0
 for n in $NODES; do
   i=$((i+1)); f=$(printf "%s/%02d" "$T" $i)
   (
@@ -582,14 +587,22 @@ ZZEOF
   ) > "$f" 2>&1 &
 done
 wait
+if [ "{{FULL}}" = yes ]; then
 echo "###DISK"
 df -B1 "{{BASE}}" /home 2>/dev/null | awk 'NR>1{print "DISK="$6"|"$2"|"$3"|"$4"|"$5}'
 echo "###ADMIN"
 hostname
 date '+%F %T'
+fi
 cat "$T"/* 2>/dev/null
 rm -rf "$T"
 '@
+            if ($Node) {
+                # Keep the same CPU/GPU/process accounting, skip shared disk checks.
+                $tpl = $tpl.Replace('{{FULL}}', 'no').Replace('timeout 22 ssh', 'timeout 10 ssh').Replace('ConnectTimeout=8', 'ConnectTimeout=4')
+            } else {
+                $tpl = $tpl.Replace('{{FULL}}', 'yes')
+            }
             $cmd = $tpl.Replace('{{NODES}}', $nl).Replace('{{BASE}}', [string]$Srv.base)
             $r = Invoke-HfSSH $cmd
             Emit @{ ok = ($r.Code -eq 0); data = @{ code = $r.Code; raw = $r.Out }; error = $(if ($r.Code -ne 0) { $r.Out.Trim() } else { $null }) }

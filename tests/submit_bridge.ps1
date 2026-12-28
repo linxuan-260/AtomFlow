@@ -90,3 +90,21 @@ foreach ($action in 'ws_submit_custom','ws_submit') {
         }
     }
 }
+
+# Exercise the real nodes branch without executing SSH.
+function Invoke-HfSSH($body) { $script:snapshot = $body; return @{Code=0; Out=''} }
+$fn = $tree.Find({param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Assert-Node'}, $true)
+. ([scriptblock]::Create($fn.Extent.Text))
+$branch = $clauses | Where-Object { $_.Item1.Value -eq 'nodes' }
+$probe = [scriptblock]::Create($branch.Item2.Extent.Text.Substring(1, $branch.Item2.Extent.Text.Length - 2))
+$Nodes = @('node04','node20')
+$Node = 'node20'
+& $probe
+if (!$snapshot.Contains('NODES="node20"') -or !$snapshot.Contains('timeout 10 ssh')) { throw 'wrong target' }
+$Node = ''
+& $probe
+if (!$snapshot.Contains('NODES="node04 node20"')) { throw 'cluster list lost' }
+$Node = 'node21'
+$blocked = $false
+try { & $probe } catch { $blocked = $true }
+if (!$blocked) { throw 'unexpected node accepted' }

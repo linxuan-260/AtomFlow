@@ -60,7 +60,7 @@
         nav: [
           { key: 'overview', glyph: '▦', label: '总览', title: '总览', sub: '超算资源与任务一屏掌握' },
           { key: 'monitor', glyph: '◫', label: '精简监控', title: '精简监控', sub: '集群与账号 · 只读' },
-          { key: 'nodes', glyph: '▤', label: '超算节点', title: '超算节点', sub: '9 个计算节点资源与进程' },
+          { key: 'nodes', glyph: '▤', label: '超算节点', title: '超算节点', sub: '计算节点资源与进程' },
           { key: 'gpu', glyph: '◈', label: 'GPU 监控', title: 'GPU 监控', sub: 'GPU 利用率 · 显存 · 进程' },
           { key: 'tasks', glyph: '▷', label: '计算任务', title: '计算任务', sub: '进度与 ETA 由真实日志计算' },
           { key: 'packages', glyph: '□', label: '任务/计算包', title: '通用计算任务管理', sub: '本地上传 · 模板 · atomflow.json · 标准计算包（GitHub 可选）' },
@@ -817,6 +817,9 @@
         else { this.serverMgr.mode = 'list'; this.serverMgr.editing = null; }
         this.refreshServers();
       },
+      labNodes() {
+        return Array.from({length:17}, (_, i) => 'node' + String(i + 4).padStart(2, '0'));
+      },
       blankServer(p) {
         const base = p || {};
         const j = base.jump || {};
@@ -826,7 +829,7 @@
           id: base.id || '', name: base.name || '', host: base.host || '', port: base.port || 22, user: base.user || '',
           authMethod: base.authMethod || 'password', password: '', jump_password: '',
           jumpEnabled: !!j.enabled, jumpHost: j.host || '', jumpPort: j.port || 22, jumpUser: j.user || '',
-          nodesText: ((base.nodes != null ? base.nodes : (isEdit ? [] : (act.nodes || [])))).join(' '),
+          nodesText: ((base.nodes != null ? base.nodes : (isEdit ? [] : this.labNodes()))).join(' '),
           remoteBase: base.remoteBase || (isEdit ? '' : (act.remoteBase || '')),
           remoteIncoming: base.remoteIncoming || 'incoming', remoteRuns: base.remoteRuns || 'runs',
           localRoot: base.localRoot || (isEdit ? '' : (act.localRoot || '')),
@@ -2983,7 +2986,7 @@
 
         <div class="section-title">计算节点与远程目录</div>
         <div class="form-grid">
-          <label class="fld wide"><span>计算节点列表（空格 / 逗号分隔，禁止 admin）</span><el-input v-model="serverMgr.editing.nodesText" type="textarea" :rows="2" placeholder="node02 node03 node04 …" size="small"></el-input></label>
+          <label class="fld wide"><span>计算节点列表（禁止 admin） <el-button type="primary" link size="small" @click.prevent="serverMgr.editing.nodesText=labNodes().join(' ')">填入 node04–node20（17 个）</el-button></span><el-input v-model="serverMgr.editing.nodesText" type="textarea" :rows="2" placeholder="node04 node05 … node20" size="small"></el-input></label>
           <label class="fld wide"><span>远程工作目录</span><el-input v-model="serverMgr.editing.remoteBase" placeholder="/path/to/remote/project" size="small"></el-input></label>
         </div>
 

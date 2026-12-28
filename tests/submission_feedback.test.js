@@ -151,3 +151,12 @@ test('monitor can open during overview probes and ignores old errors', async () 
   assert.equal(ui.errorMsg, '');
   assert.equal(ui.loading, false);
 });
+
+test('new profile covers node04 through node20 and preserves existing lists', () => {
+  const ui = fixture();
+  const nodes = ui.blankServer(null).nodesText.split(' ');
+  assert.equal(nodes.length, 17);
+  assert.equal(nodes[0], 'node04');
+  assert.equal(nodes.at(-1), 'node20');
+  assert.equal(ui.blankServer({nodes:['node07']}).nodesText, 'node07');
+});

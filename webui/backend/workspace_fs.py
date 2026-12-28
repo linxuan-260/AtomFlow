@@ -496,7 +496,7 @@ def finalize_submit(personal_dir, owner_uuid, task_dir, pid, process_start_time,
     return {'ok': True, 'meta': new_meta, 'taskDir': td}
 
 
-def list_tasks(personal_dir, owner_uuid=None):
+def list_tasks(personal_dir, owner_uuid=None, task_name=None):
     """扫描当前工作空间 runs/*/.atomflow-task.json；校验真实路径不越界。"""
     ws_root, runs_root = _runs_root(personal_dir)
     if owner_uuid:
@@ -527,6 +527,8 @@ def list_tasks(personal_dir, owner_uuid=None):
             continue
         if owner_uuid and str(meta.get('ownerUuid') or '') != str(owner_uuid):
             continue
+        if task_name and (meta.get('taskName') or meta.get('name')) != task_name:
+            continue
         exit_code = exit_ts = None
         ex_path = os.path.join(real_td, '.atomflow-exit')
         if os.path.isfile(ex_path) and not os.path.islink(ex_path) and _is_under(real_td, os.path.realpath(ex_path), strict=True):
@@ -539,7 +541,7 @@ def list_tasks(personal_dir, owner_uuid=None):
             except Exception:
                 exit_code = None
         # 仅同步本工作空间任务元数据中的退出状态（不写其他成员文件）
-        if exit_code is not None:
+        if not task_name and exit_code is not None:
             want = 'completed' if exit_code == 0 else 'failed'
             if meta.get('exitCode') != exit_code or meta.get('status') != want:
                 try:

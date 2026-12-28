@@ -565,10 +565,19 @@ def api_monitor(mode: str = 'auto'):
     if mode not in ('auto', 'ssh'):
         raise HTTPException(400, '未知监控模式')
     if getattr(_svc(), 'mock', False):
-        raw = 'ACCOUNT|demo\n' + (
-            'MODE|ssh\nSSH|node01|STAT|2|32|61440|85\nSSH|node01|PROC|12|10|3600|gpumd|sample'
-            if mode == 'ssh' else
-            'MODE|slurm\nNODE|node01|mixed|2/30/0/32|65536|gpu:1\nJOB|10|RUNNING|1:00:00|3:00:00|node01|2|sample')
+        from mock import NODES_BASE
+        lines = ['ACCOUNT|demo', 'MODE|' + ('ssh' if mode == 'ssh' else 'slurm')]
+        for host, online, load, mem, free, gpu, vasp, gpumd in NODES_BASE:
+            if not online:
+                lines.append('DOWN|' + host)
+            elif mode == 'ssh':
+                lines.append(f'SSH|{host}|STAT|{load}|80|{int(free*1024)}|{gpu[1] if gpu else ""}')
+            else:
+                busy = vasp + gpumd
+                lines.append(f'NODE|{host}|{"mixed" if busy else "idle"}|{busy}/{40-busy}/0/40|{int(mem*1024)}|{"gpu:1" if gpu else ""}')
+        lines.append('SSH|node05|PROC|12|10|3600|gpumd|sample' if mode == 'ssh' else
+                     'JOB|10|RUNNING|1:00:00|3:00:00|node05|2|sample')
+        raw = '\n'.join(lines)
     else:
         raw = ps_bridge.run_ps('monitor', name=mode, timeout=40).get('raw') or ''
     try:

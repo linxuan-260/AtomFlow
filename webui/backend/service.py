@@ -1126,6 +1126,62 @@ class LiveService:
                     'error': 'GPU 仍有计算进程，请核对后确认是否共享'}
         return {'ok': True, 'approved': pids}
 
+    def _resource_node(self, node):
+        # A targeted snapshot must never replace the cluster-wide cache.
+        data = ps_bridge.run_ps('nodes', node=node, timeout=25)
+        rows = parsers.parse_nodes_raw(data.get('raw') or '', time.time())['nodes']
+        return next((n for n in rows if n['node'] == node), None)
+
+    def _matching_runs(self, ws, name):
+        if not ws:
+            return []
+        result = workspace._remote_ws(dict(mode='list_tasks', wsRoot=ws['remoteDir'],
+                                         ownerUuid=ws['uuid'], taskName=name), timeout=30)
+        if not isinstance(result.get('tasks'), list):
+            raise ValueError('未取得工作空间任务列表')
+        return [m for m in result['tasks'] if (m.get('taskName') or m.get('name')) == name]
+
+    def _check_resources(self, name, node, need, allowed):
+        ws = self._workspace()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            snapshots = {node: pool.submit(self._resource_node, node)}
+            gpu = pool.submit(self._gpu_check, node) if need.get('gpu') else None
+            matches = self._matching_runs(ws, name)
+            for m in matches:
+                host = m.get('node')
+                if host in allowed and host not in snapshots and m.get('exitCode') in (None, 0):
+                    snapshots[host] = pool.submit(self._resource_node, host)
+            target = snapshots[node].result()
+            duplicate = False
+            for m in matches:
+                if m.get('exitCode') not in (None, 0):
+                    continue
+                future = snapshots.get(m.get('node'))
+                current = future.result() if future else None
+                if not current or not current.get('online'):
+                    if m.get('exitCode') is None:
+                        raise ValueError('无法确认同名任务所在节点的状态')
+                    continue
+                directory = str(m.get('taskDir') or m.get('dir') or '').rstrip('/')
+                if not directory.startswith('/'):
+                    raise ValueError('同名任务目录缺失')
+                # Even after launcher exit, a process in the exact run tree may still be active.
+                if any(c == directory or c.startswith(directory + '/')
+                       for c in (current.get('cwd') or {}).values() if c):
+                    duplicate = True
+                    break
+                if m.get('exitCode') is None:
+                    pid = str(m.get('pid') or '')
+                    if not pid and m.get('status') == 'submit_failed':
+                        continue
+                    if not pid or any(str(p['pid']) == pid and
+                            (not m.get('processStartTime') or
+                             str((current.get('starttime') or {}).get(pid, '')) == str(m['processStartTime']))
+                            for p in current.get('procs') or []):
+                        duplicate = True
+                        break
+            return target, ws, duplicate, gpu.result() if gpu else None
+
     def custom_precheck(self, draft_id, node, issue_token=True):
         try:
             st = uploads.state(draft_id)
@@ -1148,17 +1204,13 @@ class LiveService:
         need = {'cpu': int(spec['resources'].get('cpu') or 0), 'gpu': int(spec['resources'].get('gpu') or 0)}
         if need['gpu'] > 1:
             return {'ok': False, 'error': '当前版本仅支持单卡任务'}
-        nd = self.nodes(force=True)
-        nobj = next((n for n in nd.get('nodes', []) if n['node'] == node), None)
+        try:
+            nobj, ws, dup, gpu_check = self._check_resources(name, node, need, allowed)
+        except Exception as exc:
+            return {'ok': False, 'error': '无法完成节点或重复任务检查：' + str(exc)[:160]}
         if not nobj:
             return {'ok': False, 'error': '节点状态缺失'}
         free_cpu = max(0.0, (nobj.get('phys') or 0) - (nobj.get('cores_busy') or 0))
-        ws = self._workspace()
-        dup = False
-        try:
-            dup = any(t['name'] == name and t['status'] in ('running', 'stalled') and t.get('ownerType') == 'mine' for t in self.tasks(force=True))
-        except Exception:
-            return {'ok': False, 'error': '无法检查重复任务，请稍后重试'}
         checks = [
             {'name': '节点在线', 'ok': bool(nobj.get('online')), 'detail': '在线' if nobj.get('online') else '连接失败/无响应'},
             {'name': 'CPU 资源', 'ok': free_cpu >= need['cpu'], 'detail': '需 %d 核 / 估算空闲 %.1f 核' % (need['cpu'], free_cpu)},
@@ -1169,9 +1221,8 @@ class LiveService:
              'detail': ('个人标识 %s · UUID %s…' % (ws.get('identifier'), str(ws.get('uuid'))[:8])) if ws else '尚未配置个人工作空间'},
             {'name': '上传文件安全检查', 'ok': True, 'detail': '%d 个文件 · %s · 尚未执行任何脚本' % (st.get('fileCount', 0), ts.TEMPLATES.get(spec.get('type'), {}).get('label', spec.get('type')))},
         ]
-        gpu_check = None; requires_ack = False
+        requires_ack = False
         if need.get('gpu', 0) > 0:
-            gpu_check = self._gpu_check(node)
             if not gpu_check.get('ok'):
                 checks.append({'name': 'GPU 占用检测', 'ok': False, 'detail': '无法确认 GPU 是否空闲：' + (gpu_check.get('error') or '检测失败')})
             elif gpu_check.get('busy'):
@@ -1460,21 +1511,13 @@ class LiveService:
         need = plan(package)
         if not need:
             return {'ok': False, 'error': '未知计算包，请用自定义任务导入 ZIP，确认命令和 CPU/GPU 需求后再提交'}
-        nd = self.nodes(force=True)
-        nobj = None
-        for n in nd.get('nodes', []):
-            if n['node'] == node:
-                nobj = n
+        try:
+            nobj, ws, dup, gpu_check = self._check_resources(package, node, need, allowed)
+        except Exception as exc:
+            return {'ok': False, 'error': '无法完成节点或重复任务检查：' + str(exc)[:160]}
         if not nobj:
             return {'ok': False, 'error': '节点状态缺失'}
         free_cpu = max(0.0, (nobj.get('phys') or 0) - (nobj.get('cores_busy') or 0))
-        ws = self._workspace()
-        dup = False
-        try:
-            dup = any(t['name'] == package and t['status'] in ('running', 'stalled')
-                      and t.get('ownerType') == 'mine' for t in self.tasks(force=True))
-        except Exception:
-            return {'ok': False, 'error': '无法检查重复任务，请稍后重试'}
         checks = [
             {'name': '节点在线', 'ok': bool(nobj.get('online')),
              'detail': '在线' if nobj.get('online') else '连接失败/无响应'},
@@ -1487,11 +1530,9 @@ class LiveService:
             {'name': '个人工作空间', 'ok': bool(ws),
              'detail': ('个人标识 %s · UUID %s… · %s' % (ws.get('identifier'), str(ws.get('uuid'))[:8], ws.get('remoteDir'))) if ws else '尚未配置个人工作空间，请先完成配置向导'},
         ]
-        gpu_check = None
         requires_ack = False
         if need.get('gpu', 0) > 0:
             # 提交前 GPU 占用检测（只读；检测失败禁止静默放行）
-            gpu_check = self._gpu_check(node)
             if not gpu_check.get('ok'):
                 checks.append({'name': 'GPU 占用检测', 'ok': False,
                                'detail': '无法确认 GPU 是否空闲：' + (gpu_check.get('error') or '检测失败')})
