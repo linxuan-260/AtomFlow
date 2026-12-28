@@ -52,7 +52,7 @@ def _main():
     if mode == 'list_tasks':
         ws_root = payload.get('wsRoot') or payload.get('personalDir') or ''
         owner = payload.get('ownerUuid') or ''
-        tasks = wf.list_tasks(ws_root, owner or None)
+        tasks = wf.list_tasks(ws_root, owner or None, payload.get('taskName'))
         return {'ok': True, 'tasks': tasks, 'now': time.time()}
     if mode == 'prepare_submit':
         return wf.prepare_submit(payload.get('personalDir') or '', payload)

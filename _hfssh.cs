@@ -373,6 +373,27 @@ public static class HfSsh
         catch (Exception ex) { return "ERR|" + ex.Message.Replace("\n", " "); }
     }
 
+    // Only the dedicated files_browse process enables this read-only pipe.
+    public static bool BrowsePipe = false;
+
+    private static string ListOrServe(SftpClient c, string remotePath)
+    {
+        if (!BrowsePipe) return SftpListCore(c, remotePath);
+        var utf8 = System.Text.Encoding.UTF8;
+        string request;
+        while ((request = Console.ReadLine()) != null)
+        {
+            string path = utf8.GetString(Convert.FromBase64String(request));
+            if (path.Length == 0) path = c.WorkingDirectory;
+            string result = SftpListCore(c, path);
+            if (result.StartsWith("ERR|") && !c.IsConnected) return "";
+            Console.WriteLine("@@LIST@@" + Convert.ToBase64String(utf8.GetBytes(path))
+                + ":" + Convert.ToBase64String(utf8.GetBytes(result)));
+            Console.Out.Flush();
+        }
+        return "";
+    }
+
     public static string ListFiles(string host, int port, string user, string pwd, string expect, string remotePath)
     {
         var ci = new ConnectionInfo(host, port, user, new PasswordAuthenticationMethod(user, pwd));
@@ -386,7 +407,7 @@ public static class HfSsh
             };
             try { c.Connect(); } catch (Exception ex) { return "ERR|" + ex.Message; }
             if (!ok) { try { c.Disconnect(); } catch { } return "ERR|HOSTKEY_MISMATCH"; }
-            try { return SftpListCore(c, remotePath); }
+            try { return ListOrServe(c, remotePath); }
             finally { try { c.Disconnect(); } catch { } }
         }
     }
@@ -423,7 +444,7 @@ public static class HfSsh
                     };
                     try { sc.Connect(); } catch (Exception ex) { return "ERR|" + ex.Message; }
                     if (!ok) { try { sc.Disconnect(); } catch { } return "ERR|HOSTKEY_MISMATCH"; }
-                    try { return SftpListCore(sc, remotePath); }
+                    try { return ListOrServe(sc, remotePath); }
                     finally { try { sc.Disconnect(); } catch { } }
                 }
             }

@@ -84,9 +84,9 @@ class Beta(unittest.TestCase):
         self.assertFalse(parsers.parse_gpu_check(raw + '\nAPPFAIL=')['ok'])
         s = self.s
         s.info = lambda: dict(config=dict(allowedNodes=['node05']))
-        s.nodes = lambda **kw: dict(nodes=[dict(node='node05', online=True, phys=40, has_gpu=True)])
+        s._resource_node = lambda node: dict(node='node05', online=True, phys=40, has_gpu=True)
         s._workspace = lambda: dict(uuid='abc')
-        s.tasks = lambda **kw: []
+        s._matching_runs = lambda ws, name: []
         s.packages = lambda: dict(pkgs=[dict(name=n) for n in ['SAzero1', 'unlisted']])
         s._gpu_check = lambda node: parsers.parse_gpu_check(raw)
         self.assertFalse(s._submit_checks('unlisted', 'node05')['ok'])
@@ -239,9 +239,9 @@ class Beta(unittest.TestCase):
     def test_custom_end_to_end_without_ssh(self):
         s = self.s
         s.info = lambda: dict(config=dict(allowedNodes=['node05']))
-        s.nodes = lambda **kw: dict(nodes=[dict(node='node05', online=True, phys=40)])
+        s._resource_node = lambda node: dict(node='node05', online=True, phys=40)
         s._workspace = lambda: dict(uuid='abc')
-        s.tasks = lambda **kw: []
+        s._matching_runs = lambda ws, name: []
         with patch('profiles.DATA_HOME', self.tmp), patch('ps_bridge.run_ps', return_value={'pid': 11}) as ssh:
             did = service.uploads.init_draft('script', 'sample')['id']
             service.uploads.add_script(did, 'run.sh', 'echo hello')

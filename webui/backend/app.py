@@ -14,6 +14,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 import auth
 import profiles
@@ -62,6 +63,8 @@ async def loopback_guard(request: Request, call_next):
                     return JSONResponse({'detail': '当前为离线模式，仅可查看本地历史任务与计算结果', 'code': 'OFFLINE'}, status_code=403)
             elif not am.logged_in:
                 return JSONResponse({'detail': '未登录，请先连接服务器', 'code': 'UNAUTHENTICATED'}, status_code=401)
+    if request.method != 'GET' and path.startswith(('/api/auth/', '/api/servers')):
+        await run_in_threadpool(ps_bridge.browser.close)
     resp = await call_next(request)
     resp.headers['Cache-Control'] = 'no-store'
     resp.headers['X-Content-Type-Options'] = 'nosniff'
@@ -407,19 +410,32 @@ def manage_files(operation: str, body: dict, request: Request):
     svc = _svc()
     if auth.get_auth().offline or getattr(svc, 'mock', False):
         raise HTTPException(403, '请连接真实服务器后操作')
+    token = body.get('browser')
+    if token is not None and (not isinstance(token, str) or len(token) != 32 or not token.isalnum()):
+        raise HTTPException(400, '文件窗口标识无效')
+    if operation == 'close' and token:
+        ps_bridge.browser.close(token)
+        return {'ok': True}
     path = body.get('path')
-    if not path and operation == 'list':
+    if not path and operation == 'list' and not token:
         try:
             path = workspace.browse_remote(svc).get('path')
         except Exception:
             # 未配置工作空间或工作空间路径不可用时，独立文件管理器仍可从根目录开始。
             path = '/'
+    home = operation == 'list' and token and path == ''
+    if home:
+        path = '/'
     if (not isinstance(path, str) or not path.startswith('/') or '..' in path.split('/')
             or any(ord(c) < 32 for c in path)):
         raise HTTPException(400, '请输入远程绝对目录')
     path = posixpath.normpath('/' + path.lstrip('/'))
     if operation == 'list':
-        result = _file_action('ws_list', taskDir=path, relPath='')
+        if token:
+            result = ps_bridge.browser.listing(auth.get_auth().profile_id, token, '' if home else path)
+            path = result['path']
+        else:
+            result = _file_action('ws_list', taskDir=path, relPath='')
         entries = result.get('entries') or []
         if any(e.get('single') for e in entries):
             raise HTTPException(400, '请输入目录路径')
@@ -560,12 +576,42 @@ def api_gpu():
     return {'gpus': items, 'generated_at': nd.get('generated_at')}
 
 
+@app.get('/api/monitor')
+def api_monitor(mode: str = 'auto'):
+    if mode not in ('auto', 'ssh'):
+        raise HTTPException(400, '未知监控模式')
+    if getattr(_svc(), 'mock', False):
+        from mock import NODES_BASE
+        lines = ['ACCOUNT|demo', 'MODE|' + ('ssh' if mode == 'ssh' else 'slurm')]
+        for host, online, load, mem, free, gpu, vasp, gpumd in NODES_BASE:
+            if not online:
+                lines.append('DOWN|' + host)
+            elif mode == 'ssh':
+                lines.append(f'SSH|{host}|STAT|{load}|80|{int(free*1024)}|{gpu[1] if gpu else ""}')
+            else:
+                busy = vasp + gpumd
+                lines.append(f'NODE|{host}|{"mixed" if busy else "idle"}|{busy}/{40-busy}/0/40|{int(mem*1024)}|{"gpu:1" if gpu else ""}')
+        lines.append('SSH|node05|PROC|12|10|3600|gpumd|sample' if mode == 'ssh' else
+                     'JOB|10|RUNNING|1:00:00|3:00:00|node05|2|sample')
+        raw = '\n'.join(lines)
+    else:
+        raw = ps_bridge.run_ps('monitor', name=mode, timeout=40).get('raw') or ''
+    try:
+        return service.parsers.parse_monitor(raw)
+    except ValueError as exc:
+        raise HTTPException(502, str(exc))
+
+
 @app.get('/api/overview')
-def api_overview(force: int = 0):
+def api_overview(force: int = 0, resources_only: int = 0):
     svc = _svc()
-    nd = svc.nodes(force=bool(force))
-    tasks = svc.tasks(force=bool(force))
-    info = svc.info()
+    if resources_only and isinstance(svc, service.LiveService):
+        nd = svc.nodes(force=bool(force), quick=True)
+        info = svc._info[1] or {}
+    else:
+        nd = svc.nodes(force=bool(force))
+        info = svc.info()
+    tasks = [] if resources_only else svc.tasks(force=bool(force))
     nodes = nd.get('nodes', [])
     online = [n for n in nodes if n.get('online')]
     cpu_vals = [n.get('cpu_pct') or 0 for n in online]

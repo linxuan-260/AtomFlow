@@ -11,7 +11,7 @@ function fixture(fetch, localStorage) {
   const messages = [];
   const notify = message => messages.push(message);
   vm.runInNewContext(source, {
-    fetch, localStorage, window: {},
+    fetch, localStorage, crypto: require('node:crypto').webcrypto, window: {},
     Vue: { createApp(app) { methods = app.methods; return { use() {}, mount() {} }; } },
     ElementPlus: { ElMessage: { success: notify, error: notify, info: notify } }
   });
@@ -127,4 +127,74 @@ test('Git settings are opt-in and scoped to the exact repository path and ZIP co
   assert.equal(ui.customSubmitDlg.git.changed,true);
   assert.equal(ui.customSubmitDlg.git.spec.command,'bash run.sh');
   assert.equal(ui.draft.id,'draft');
+});
+
+test('monitor can open during overview probes and ignores old errors', async () => {
+  let fail;
+  const ui = fixture(async path => {
+    if (path.startsWith('/api/overview')) return response({nodes:{online:3}});
+    if (path.startsWith('/api/tasks')) return new Promise((_, reject) => { fail = reject; });
+    if (path === '/api/monitor?mode=auto') return response({account:'demo'});
+    throw Error(path);
+  });
+  ui.page = 'overview';
+  ui.monitorMode = 'auto';
+  const pending = ui.refresh(false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.ov.nodes.online, 3);
+  assert.equal(ui.ov.tasks.running, '—');
+  ui.go('monitor');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.monitor.account, 'demo');
+  fail(Error('late'));
+  await pending;
+  assert.equal(ui.errorMsg, '');
+  assert.equal(ui.loading, false);
+});
+
+test('new profile covers node04 through node20 and preserves existing lists', () => {
+  const ui = fixture();
+  const nodes = ui.blankServer(null).nodesText.split(' ');
+  assert.equal(nodes.length, 17);
+  assert.equal(nodes[0], 'node04');
+  assert.equal(nodes.at(-1), 'node20');
+  assert.equal(ui.blankServer({nodes:['node07']}).nodesText, 'node07');
+});
+
+test('lite mode is opt-in and can be switched off', () => {
+  const prefs = new Map();
+  const ui = fixture(null, { setItem: (k, v) => prefs.set(k, v) });
+  ui.entered = false;
+  ui.setLite(true);
+  assert.equal(prefs.get('af_lite'), '1');
+  ui.setLite(false);
+  assert.equal(prefs.get('af_lite'), '0');
+});
+
+test('file browser caches navigation, bypasses on refresh and rejects late results', async () => {
+  const calls = [];
+  let release;
+  const ui = fixture(async (url, opts) => {
+    calls.push(url);
+    const path = JSON.parse(opts.body).path || '/home';
+    if (path === '/slow') await new Promise(r => {release = r;});
+    return response({path, entries:[], parent:'/'});
+  });
+  ui.sftp = {cache:new Map()};
+  await ui.manageRemote('open');
+  await ui.manageRemote('list','/home/child');
+  await ui.manageRemote('list','/home');
+  assert.equal(calls.length,2);
+  await ui.manageRemote('refresh','/home');
+  assert.equal(calls.length,3);
+  ui.sftp.cache.get('/home').at -= 16000;
+  await ui.manageRemote('list','/home');
+  assert.equal(calls.length,4);
+  const slow = ui.manageRemote('list','/slow');
+  ui.closeRemote();
+  release();
+  await slow;
+  assert.equal(calls.at(-1),'/api/files/close');
+  assert.equal(ui.sftp.cache.size,0);
+  assert.equal(ui.sftp.path,'');
 });

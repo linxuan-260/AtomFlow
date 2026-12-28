@@ -59,7 +59,8 @@
       return {
         nav: [
           { key: 'overview', glyph: '▦', label: '总览', title: '总览', sub: '超算资源与任务一屏掌握' },
-          { key: 'nodes', glyph: '▤', label: '超算节点', title: '超算节点', sub: '9 个计算节点资源与进程' },
+          { key: 'monitor', glyph: '◫', label: '精简监控', title: '精简监控', sub: '集群与账号 · 只读' },
+          { key: 'nodes', glyph: '▤', label: '超算节点', title: '超算节点', sub: '计算节点资源与进程' },
           { key: 'gpu', glyph: '◈', label: 'GPU 监控', title: 'GPU 监控', sub: 'GPU 利用率 · 显存 · 进程' },
           { key: 'tasks', glyph: '▷', label: '计算任务', title: '计算任务', sub: '进度与 ETA 由真实日志计算' },
           { key: 'packages', glyph: '□', label: '任务/计算包', title: '通用计算任务管理', sub: '本地上传 · 模板 · atomflow.json · 标准计算包（GitHub 可选）' },
@@ -79,7 +80,8 @@
         errorMsg: '',
         meta: null,
         settings: null,
-        ov: null,
+        lite: false, monitorTab: 'all', monitorQuery: '',
+        ov: null, monitor: null, monitorMode: 'auto', sessionEpoch: 0, refreshId: null, taskHint: '',
         nodeData: { nodes: [], disks: [], generated_at: null },
         taskData: [],
         pkgData: null,
@@ -110,7 +112,7 @@
         wsWizard: { visible: false, mode: 'first', nickname: '', identifier: '', personalDir: '', localResultDir: '',
                     relink: false, needsRelink: false, existing: null, saving: false, error: '' },
         pyRun: {visible:false, node:'', args:''},
-        sftp: {visible:false, busy:false, input:'', path:'', parent:'', entries:[], notice:'', error:''},
+        sftp: {visible:false, browser:null, cache:new Map(), busy:false, input:'', path:'', parent:'', entries:[], notice:'', error:''},
         wsBrowser: { visible: false, path: '', parent: '', entries: [], roots: [], loading: false, error: '', newName: '' },
         localBrowser: { visible: false, path: '', parent: '', roots: [], entries: [], loading: false, error: '' },
         wsScopeOnly: true,
@@ -123,11 +125,18 @@
         upload: { kind: 'folder', name: '', template: 'auto', scriptName: 'run.sh', scriptContent: '#!/bin/bash\necho "hello from AtomFlow task"\n', busy: false, error: '', progress: '' },
         customSubmitDlg: { visible: false, node: '', pre: null, command: '', confirm: false, gpuAck: false, checking: false, receipt: '', submitting: false, out: '', error: '' },
         remoteFilesDlg: { visible: false, taskName: '', taskUuid: '', path: '', entries: [], selected: {}, rulesText: '', loading: false, error: '', downloading: false, alsoPush: false, preview: null, ghConfirm: false, publishing: false, out: '', dest: '' },
-        _tick: 0, _timer: null, _logTimer: null, _atomRaf: null, _atomResize: null
+        refreshTicks: 0, _timer: null, _logTimer: null, _atomRaf: null, _atomResize: null
       };
     },
     computed: {
-      isMock() { return !!(this.meta && this.meta.mock); },
+      liteActive() { return this.lite && !this.isOffline && this.page === 'monitor'; },
+      monitorJobs() {
+        const rows = this.monitor ? this.monitor.jobs : [];
+        const q = this.monitorQuery.trim().toLowerCase();
+        return q ? rows.filter(r => [r.nodes,r.name,r.program,r.id,r.state,...(r.pids || [])]
+          .some(v => String(v || '').toLowerCase().includes(q))) : rows;
+      },
+      isMock() { return !!((this.meta && this.meta.mock) || (this.auth && this.auth.mock)); },
       isMockEnv() { return !!(this.settings && this.settings.mockEnv); },
       isOffline() { return !!(this.auth && this.auth.offline); },
       activeProfile() {
@@ -303,9 +312,26 @@
           r.error = (body.confirm ? '启动未确认，请先检查日志，避免重复运行。' : '') + e.message;
         } finally { r.busy = false; }
       },
+      closeRemote() {
+        const f = this.sftp, browser = f.browser;
+        f.browser = null;
+        f.cache.clear();
+        f.path = f.input = f.parent = f.notice = f.error = '';
+        f.entries = [];
+        f.visible = f.busy = false;
+        if (browser) api('/api/files/close', {method:'POST', keepalive:true,
+          headers:{'Content-Type':'application/json','X-AtomFlow-Files':'1'},
+          body:JSON.stringify({browser})}).catch(() => {});
+      },
       async manageRemote(op, arg) {
         const f = this.sftp;
         if (f.busy) return;
+        if (op === 'open') {
+          this.closeRemote();
+          f.browser = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,'0')).join('');
+        }
+        const browser = f.browser;
+        if (!browser) return;
         const call = (action, body) => api('/api/files/' + action, {
           method: 'POST', headers: {'Content-Type':'application/json','X-AtomFlow-Files':'1'},
           body: JSON.stringify(body)
@@ -318,11 +344,12 @@
             f.visible = true;
             f.path = f.input = path = '';
             f.entries = [];
-          } else if (op === 'list') {
+          } else if (op === 'list' || op === 'refresh') {
             path = arg;
           } else if (op === 'download') {
             if (!window.confirm('下载到本机 Downloads/AtomFlow？文件夹将递归下载。\\n' + arg)) return;
             const result = await call(op, {path, name:arg});
+            if (browser !== f.browser) return;
             f.notice = '已下载至 ' + result.destDir;
             return;
           } else if (op === 'upload') {
@@ -338,25 +365,38 @@
               reader.onerror = () => reject(Error('无法读取文件'));
               reader.readAsDataURL(file);
             });
-            if (!f.visible) return;
+            if (!f.visible || browser !== f.browser) return;
+            f.cache.clear();
             await call(op, {path, name:file.name, data});
+            if (browser !== f.browser) return;
             f.notice = '已上传 ' + file.name;
           }
-          const result = await call('list', {path});
+          const hit = op === 'list' && f.cache.get(path);
+          const cached = hit && Date.now() - hit.at < 15000;
+          if (op === 'refresh') f.cache.delete(path);
+          const result = cached ? hit.result : await call('list', {path, browser});
+          if (browser !== f.browser) return;
+          if (!cached && result.entries.length <= 2000) {
+            f.cache.delete(result.path);
+            if (f.cache.size >= 16) f.cache.delete(f.cache.keys().next().value);
+            f.cache.set(result.path, {at:Date.now(), result});
+          }
           f.path = f.input = result.path;
           f.parent = result.parent;
           f.entries = result.entries;
-          if (op === 'list' && arg === result.path) f.notice = '目录已刷新 · ' + new Date().toLocaleTimeString();
+          if (cached) f.notice = '已显示最近 15 秒内的缓存，点击「打开 / 刷新」获取最新内容';
+          else if (op === 'refresh') f.notice = '目录已刷新 · ' + new Date().toLocaleTimeString();
         } catch (err) {
+          if (browser !== f.browser) return;
           f.input = f.path;
           f.error = err.message;
-        } finally { f.busy = false; }
+        } finally { if (browser === f.browser) f.busy = false; }
       },
       // ---------- auth / login / servers ----------
       resetMainData() {
         this.pyRun.visible = false;
-        this.sftp.visible = false;
-        this.ov = null;
+        this.closeRemote();
+        this.ov = null; this.monitor = null; this.monitorQuery = ''; this.monitorTab = 'all'; this.monitorMode = 'auto'; this.sessionEpoch++; this.taskHint = '';
         this.nodeData = { nodes: [], disks: [], generated_at: null };
         this.taskData = []; this.pkgData = null; this.resultsData = null; this.historyData = null;
         this.lastUpdate = null; this.errorMsg = '';
@@ -671,6 +711,15 @@
           EP.ElMessage.info('已进入离线模式，仅显示本地历史任务与计算结果');
         } catch (e) { this.login.error = '离线进入失败：' + (e && e.message ? e.message : e); }
       },
+      setLite(enabled) {
+        this.lite = enabled;
+        this.monitorTab = 'all';
+        try { localStorage.setItem('af_lite', enabled ? '1' : '0'); } catch (_) {}
+        if (this.entered && !enabled && !this.isOffline) {
+          this.loadMeta().catch(() => {});
+          this.loadWorkspace();
+        }
+      },
       enterMain() {
         this.entered = true;
         this.bootMsg = '';
@@ -679,8 +728,13 @@
         this.errorMsg = '';
         const h = (location.hash || '').replace('#', '');
         if (this.isOffline) this.page = 'history';
+        else if (this.lite) this.page = 'monitor';
         else if (h && this.nav.some(n => n.key === h)) this.page = h;
         else this.page = 'overview';
+        if (this.liteActive) {
+          this.$nextTick(() => this.refresh(true));
+          return;
+        }
         this.loadMeta().catch(() => {});
         this.loadSettings().then(s => {
           if (s && s.refresh_seconds) this.refreshSec = s.refresh_seconds;
@@ -688,7 +742,7 @@
         this.$nextTick(() => { this.refresh(true); });
         if (!this.isOffline) {
           this.loadWorkspace().then(st => {
-            if (st && !st.configured && this.entered && !this.isOffline) this.openWsWizard('first');
+            if (st && !st.configured && this.entered && !this.isOffline && !this.liteActive) this.openWsWizard('first');
           }).catch(() => {});
         } else {
           this.ws = Object.assign({}, this.ws, { loaded: true, configured: false });
@@ -766,6 +820,7 @@
         if (!p) return;
         if (this.isOffline) { this.prefillLogin(p); await this.leaveMain(''); return; }
         if (this.activeProfile && p.id === this.activeProfile.id) return;
+        this.closeRemote();
         const prevProfileId = this.login.profileId;
         this.prefillLogin(p);
         const j = p.jump || {};
@@ -780,8 +835,8 @@
               await this.refreshServers();
               this.resetMainData();
               this.entered = true;
-              this.page = 'overview';
-              this.loadMeta().catch(() => {});
+              this.page = this.lite ? 'monitor' : 'overview';
+              if (!this.lite) this.loadMeta().catch(() => {});
               this.$nextTick(() => this.refresh(true));
               EP.ElMessage.success('已切换到 ' + p.name);
               return;
@@ -816,6 +871,9 @@
         else { this.serverMgr.mode = 'list'; this.serverMgr.editing = null; }
         this.refreshServers();
       },
+      labNodes() {
+        return Array.from({length:17}, (_, i) => 'node' + String(i + 4).padStart(2, '0'));
+      },
       blankServer(p) {
         const base = p || {};
         const j = base.jump || {};
@@ -825,7 +883,7 @@
           id: base.id || '', name: base.name || '', host: base.host || '', port: base.port || 22, user: base.user || '',
           authMethod: base.authMethod || 'password', password: '', jump_password: '',
           jumpEnabled: !!j.enabled, jumpHost: j.host || '', jumpPort: j.port || 22, jumpUser: j.user || '',
-          nodesText: ((base.nodes != null ? base.nodes : (isEdit ? [] : (act.nodes || [])))).join(' '),
+          nodesText: ((base.nodes != null ? base.nodes : (isEdit ? [] : this.labNodes()))).join(' '),
           remoteBase: base.remoteBase || (isEdit ? '' : (act.remoteBase || '')),
           remoteIncoming: base.remoteIncoming || 'incoming', remoteRuns: base.remoteRuns || 'runs',
           localRoot: base.localRoot || (isEdit ? '' : (act.localRoot || '')),
@@ -1032,6 +1090,11 @@
         if (!this.entered) return;
         if (this.navDisabled(key)) { EP.ElMessage.info('离线模式仅支持查看本地历史任务与计算结果'); return; }
         if (this.page === key && !this.errorMsg) { this.manualRefresh(); return; }
+        // Let a read-only snapshot start even if the overview is still probing directories.
+        if (this.loading && this.page === 'overview' && key === 'monitor') {
+          this.loading = false;
+          this.refreshId = null;
+        }
         this.page = key;
         try { history.replaceState(null, '', '#' + key); } catch (e) { /* ignore */ }
         this.refresh(false);
@@ -1039,7 +1102,27 @@
       // ---------- loading ----------
       async loadMeta() { this.meta = await api('/api/meta'); },
       async loadSettings() { this.settings = await api('/api/settings'); return this.settings; },
-      async loadOverview(force) { this.ov = await api('/api/overview' + (force ? '?force=1' : '')); this.lastUpdate = new Date(); },
+      async loadOverview(force, id) {
+        const epoch = this.sessionEpoch;
+        const ov = await api('/api/overview?resources_only=1' + (force ? '&force=1' : ''));
+        if (id !== this.refreshId || epoch !== this.sessionEpoch || this.page !== 'overview') return;
+        ov.tasks = this.ov ? this.ov.tasks : { running:'—', completed:'—', total:'—', runningList:[] };
+        this.ov = ov;
+        this.lastUpdate = new Date();
+        this.taskHint = '正在更新任务…';
+        try {
+          const data = await api('/api/tasks' + (force ? '?force=1' : ''));
+          if (id !== this.refreshId || epoch !== this.sessionEpoch) return;
+          const rows = data.tasks || [];
+          const runningList = rows.filter(t => t.status === 'running');
+          this.ov.tasks = { total:rows.length, running:runningList.length, runningList,
+                            completed:rows.filter(t => t.status === 'completed').length };
+          this.taskHint = '';
+        } catch (e) {
+          if (id === this.refreshId && epoch === this.sessionEpoch) this.taskHint = '任务未更新';
+          throw e;
+        }
+      },
       async loadNodes(force) { this.nodeData = await api('/api/nodes' + (force ? '?force=1' : '')); this.lastUpdate = new Date(); },
       async loadTasks(force) { const r = await api('/api/tasks' + (force ? '?force=1' : '')); this.taskData = r.tasks || []; this.lastUpdate = new Date(); },
       async loadPackages(force) { this.pkgData = await api('/api/packages' + (force ? '?force=1' : '')); this.lastUpdate = new Date(); },
@@ -1051,7 +1134,9 @@
       },
       async manualRefresh() {
         if (this.loading) { EP.ElMessage.info('正在刷新，请稍候'); return; }
+        const page = this.page;
         await this.refresh(true);
+        if (page !== this.page) return;
         if (this.errorMsg) EP.ElMessage.error('刷新失败：' + this.errorMsg);
         else EP.ElMessage.success({message:'刷新完成', duration:1500});
       },
@@ -1061,9 +1146,18 @@
         if (this.isOffline && !['history', 'results', 'settings'].includes(this.page)) { this.page = 'history'; }
         this.errorMsg = '';
         const p = this.page;
+        const epoch = this.sessionEpoch;
+        const id = this.refreshId = Symbol();
         try {
           this.loading = true;
-          if (p === 'overview') { await this.loadOverview(force); }
+          if (p === 'overview') { await this.loadOverview(force, id); }
+          else if (p === 'monitor') {
+            const snapshot = await api('/api/monitor?mode=' + this.monitorMode);
+            if (epoch === this.sessionEpoch && this.page === p) {
+              this.monitor = snapshot;
+              this.lastUpdate = new Date();
+            }
+          }
           else if (p === 'nodes' || p === 'gpu') { await this.loadNodes(force); }
           else if (p === 'tasks') { await this.loadTasks(force); }
           else if (p === 'packages') { await this.loadPackages(force); await this.loadNodes(force); }
@@ -1075,18 +1169,21 @@
             if (!this.isOffline) await this.loadNodes(force);
           }
         } catch (e) {
-          this.errorMsg = (e && e.message) || String(e);
+          if (id === this.refreshId && epoch === this.sessionEpoch) this.errorMsg = (e && e.message) || String(e);
         } finally {
-          this.loading = false;
+          if (id === this.refreshId) {
+            this.loading = false;
+            if (this.entered && (this.page !== p || epoch !== this.sessionEpoch)) this.refresh(false);
+          }
         }
       },
       tick() {
         this.now = new Date();
-        this._tick++;
+        this.refreshTicks++;
         if (!this.entered) return;
         if (this.isOffline || !this.auth.loggedIn) return;
-        const sec = Number(this.refreshSec) || 10;
-        if (this._tick % sec !== 0) return;
+        const sec = this.page === 'monitor' ? 30 : Number(this.refreshSec) || 10;
+        if (this.refreshTicks % sec !== 0) return;
         if (!this.autoRefresh || document.hidden || this.loading || this.actionBusy) return;
         if (this.submitDlg.submitting || this.customSubmitDlg.submitting || this.submitDlg.checking || this.customSubmitDlg.checking || this.curvesDlg.loading || this.logDlg.loading) return;
         if (this.page === 'packages' || this.page === 'settings') {
@@ -1679,7 +1776,7 @@
       setAutoRefresh(v) { this.autoRefresh = !!v; try { localStorage.setItem('hf_auto', this.autoRefresh ? '1' : '0'); } catch (e) { /* ignore */ } },
       toggleMock(v) {
         this.patchSettings({ mock: !!v }, async () => {
-          this.ov = null; this.nodeData = { nodes: [], disks: [] }; this.taskData = []; this.pkgData = null; this.resultsData = null; this.historyData = null;
+          this.ov = null; this.monitor = null; this.monitorQuery = ''; this.monitorTab = 'all'; this.monitorMode = 'auto'; this.sessionEpoch++; this.taskHint = ''; this.nodeData = { nodes: [], disks: [] }; this.taskData = []; this.pkgData = null; this.resultsData = null; this.historyData = null;
           await this.loadMeta(); await this.refresh(true);
         });
       },
@@ -1750,6 +1847,7 @@
       } catch (_) { /* leave tasks visible if local storage is unavailable */ }
       try { const th = localStorage.getItem('hf_theme'); this.dark = th ? (th === 'dark') : true; } catch (e) { /* ignore */ }
       this.applyTheme();
+      try { this.lite = localStorage.getItem('af_lite') === '1'; } catch (_) {}
       try { const ar = localStorage.getItem('hf_auto'); if (ar !== null) this.autoRefresh = ar === '1'; } catch (e) { /* ignore */ }
       try {
         const s = await this.loadSettings();
@@ -1760,6 +1858,7 @@
       if (!this.entered) this.$nextTick(() => this.startAtomAnim());
       this._timer = setInterval(() => this.tick(), 1000);
       this._onHash = () => {
+        if (this.liteActive) return;
         if (!this.entered) return;
         const h = (location.hash || '').replace('#', '');
         if (h && h !== this.page && this.nav.some(n => n.key === h) && !this.navDisabled(h)) { this.page = h; this.refresh(false); }
@@ -1771,8 +1870,11 @@
         if (this.entered) { this.auth.loggedIn = false; this.leaveMain('登录状态已失效，请重新连接服务器'); }
       };
       window.addEventListener('hf:unauthorized', this._onUnauthorized);
+      window.addEventListener('pagehide', this.closeRemote);
     },
     beforeUnmount() {
+      window.removeEventListener('pagehide', this.closeRemote);
+      this.closeRemote();
       if (this._timer) clearInterval(this._timer);
       if (this._logTimer) clearInterval(this._logTimer);
       this.stopAtomAnim();
@@ -1846,7 +1948,8 @@
           </div>
         </template>
       </div>
-      <div class="login-checks">
+      <div class="login-checks" style="flex-wrap:wrap">
+        <el-checkbox :model-value="lite" @change="setLite" :disabled="login.busy">精简监控</el-checkbox>
         <el-checkbox v-model="login.rememberPassword" :disabled="login.busy">记住密码</el-checkbox>
         <el-checkbox v-model="login.autoLogin" :disabled="login.busy">自动登录</el-checkbox>
       </div>
@@ -1892,7 +1995,12 @@
     <div class="brand">
       <div class="brand-title"><span class="dot"></span>AtomFlow</div>
     </div>
-    <nav class="nav">
+    <nav v-if="liteActive" class="nav">
+      <div v-for="tab in [{key:'all',label:'集群概况'},{key:'nodes',label:'节点使用'},{key:'jobs',label:'账号监控'}]"
+           :key="tab.key" class="nav-item" :class="{active:monitorTab===tab.key}" @click="monitorTab=tab.key">{{ tab.label }}</div>
+      <div class="nav-item" @click="setLite(false)">返回完整版</div>
+    </nav>
+    <nav v-else class="nav">
       <div v-for="it in nav" :key="it.key" class="nav-item" :class="{active: page === it.key, disabled: navDisabled(it.key)}" @click="go(it.key)">
         <span class="nav-glyph">{{ it.glyph }}</span><span>{{ it.label }}</span>
         <span v-if="it.key === 'tasks' && runningCount > 0" class="nav-badge">{{ runningCount }}</span>
@@ -1924,6 +2032,7 @@
           <div class="ap-host" v-if="auth.hostInfo && !isOffline">远端：{{ auth.hostInfo.hostname }} · {{ auth.hostInfo.whoami }}<span v-if="auth.hostInfo.date"> · {{ auth.hostInfo.date }}</span></div>
           <div class="ap-host offline" v-if="isOffline">⚪ 当前处于离线模式，仅可查看本地历史任务与计算结果</div>
         </div>
+        <template v-if="!liteActive">
         <div class="ap-section">个人工作空间</div>
         <div v-if="ws.configured && activeWorkspace" class="ap-ws">
           <div class="ap-ws-title"><b>{{ activeWorkspace.nickname }}（{{ activeWorkspace.identifier }}）</b><span class="fl ok">● 已配置</span></div>
@@ -1949,6 +2058,7 @@
           <el-button size="small" type="primary" @click="openWsWizard('first')">创建 / 关联个人工作空间</el-button>
         </div>
         <div class="ap-ws-warn">⚠ {{ ws.sharedAccountWarning || '共享 Linux 账户模式仅提供应用层防误操作，无法保证成员之间的安全隔离。' }}</div>
+        </template>
         <div class="ap-section">切换服务器</div>
         <div class="ap-servers">
           <div v-for="p in servers" :key="'sw-' + p.id" class="ap-server" :class="{current: login.profileId === p.id}" @click="switchServer(p)">
@@ -1977,9 +2087,9 @@
       <h1>{{ pageTitle }}</h1><span class="sub">{{ pageSub }}</span>
       <div class="topbar-right">
         <span v-if="isMock" class="top-pill mock">模拟模式</span>
-        <span class="top-pill"><span class="live-dot" :class="{off: !autoRefresh}"></span>自动刷新 {{ refreshSec }}s</span>
+        <span class="top-pill"><span class="live-dot" :class="{off: !autoRefresh}"></span>自动刷新 {{ page === 'monitor' ? 30 : refreshSec }}s</span>
         <span>更新于 {{ lastUpdateText }}</span>
-        <el-button size="small" :disabled="sftp.busy || isOffline" @click="manageRemote('open')">远程文件</el-button>
+        <el-button v-if="!liteActive" size="small" :disabled="sftp.busy || isOffline" @click="manageRemote('open')">远程文件</el-button>
         <el-button size="small" title="手动刷新" :loading="loading" @click="manualRefresh()">{{ loading ? '刷新中…' : '⟳ 刷新' }}</el-button>
         <div class="icon-btn" :title="dark ? '切换浅色模式' : '切换深色模式'" @click="toggleTheme">{{ dark ? '☾' : '☀' }}</div>
       </div>
@@ -1998,6 +2108,53 @@
           <span style="flex:1"></span>
           <el-button size="small" :loading="loading" @click="manualRefresh()">重试</el-button>
         </div>
+
+        <template v-if="page === 'monitor'">
+          <div class="card" style="margin-bottom:16px">
+            <div class="card-head">
+              <span class="title">{{ monitorTab==='jobs' ? '账号监控' : monitorTab==='nodes' ? '节点使用' : '集群概况' }}</span>
+              <span v-if="monitor" class="small muted">{{ monitor.mode === 'slurm' ? 'Slurm' : 'SSH' }} · {{ monitor.nodes.length }} 个节点</span>
+              <span class="spacer"></span>
+              <el-button v-if="!liteActive" size="small" @click="setLite(true)">切换到精简模式</el-button>
+              <el-radio-group size="small" v-model="monitorMode" :disabled="loading" @change="monitor=null; refresh(true)">
+                <el-radio-button label="auto">自动识别</el-radio-button>
+                <el-radio-button label="ssh">直连 SSH</el-radio-button>
+              </el-radio-group>
+            </div>
+            <div v-if="!monitor" class="empty">{{ loading ? '正在获取监控快照…' : '暂无快照' }}</div>
+            <template v-else>
+              <div v-if="monitor.fallback" class="small muted">Slurm 查询失败，已切换到 SSH。</div>
+              <div v-if="monitor.mode==='ssh' && monitor.nodes.some(n=>n.state==='未响应')" class="small muted">未响应节点 {{ monitor.nodes.filter(n=>n.state==='未响应').map(n=>n.node).join('、') }}，这些节点的进程未计入。</div>
+              <el-table v-if="monitorTab!=='jobs'" :data="monitor.nodes" size="small" :max-height="monitorTab==='nodes' ? 620 : 330" empty-text="没有可查询的节点，请检查服务器配置">
+                <el-table-column prop="node" label="节点" sortable></el-table-column>
+                <el-table-column prop="state" label="状态"></el-table-column>
+                <el-table-column prop="cpu" min-width="175" :label="monitor.mode==='ssh' ? '1 分钟负载 / 线程' : 'CPU 已分配/空闲/其他/总数'"></el-table-column>
+                <el-table-column prop="memory" min-width="128" :label="monitor.mode==='ssh' ? '可用内存 MiB' : '总内存 MiB'"></el-table-column>
+                <el-table-column prop="gpu" min-width="140" :label="monitor.mode==='ssh' ? 'GPU 利用率 %' : '配置资源 GRES'"></el-table-column>
+              </el-table>
+            </template>
+          </div>
+          <div v-if="monitor && monitorTab!=='nodes'" class="card">
+            <div class="card-head"><span class="title">{{ monitor.account }} · {{ monitor.jobs.length }} {{ monitor.mode==='ssh' ? '组进程' : '个作业' }}</span>
+              <span class="spacer"></span><span class="small muted">共享账号可能包含其他成员的任务</span></div>
+            <p class="small muted">{{ monitor.mode==='ssh' ? '仅统计已响应节点上的常见计算程序和高 CPU 进程，按节点、进程组、程序和目录分组。' : '剩余时限由 Slurm 提供。查看未通过 Slurm 提交的进程，请切换到「直连 SSH」。' }}</p>
+            <el-input size="small" v-model="monitorQuery" clearable style="max-width:360px;margin-bottom:10px" :placeholder="monitor.mode==='ssh' ? '搜索节点、程序、目录、PID 或 PGID' : '搜索节点、作业号、名称或状态'"></el-input>
+            <el-table :data="monitorJobs" size="small" stripe :empty-text="monitorQuery ? '没有匹配的任务' : '本次未检测到任务'">
+              <el-table-column v-if="monitor.mode==='ssh'" type="expand">
+                <template #default="s"><div style="padding:8px 16px;overflow-wrap:anywhere">进程 PID · {{ (s.row.pids || []).join('、') }}</div></template>
+              </el-table-column>
+              <el-table-column prop="nodes" label="节点" sortable></el-table-column>
+              <el-table-column prop="name" min-width="145" :label="monitor.mode==='ssh' ? '工作目录名' : '作业名'"></el-table-column>
+              <el-table-column prop="id" :label="monitor.mode==='ssh' ? 'PGID' : '作业号'"></el-table-column>
+              <el-table-column v-if="monitor.mode==='ssh'" prop="program" label="程序"></el-table-column>
+              <el-table-column v-else prop="state" label="状态"></el-table-column>
+              <el-table-column v-if="monitor.mode==='ssh'" prop="count" label="进程数"></el-table-column>
+              <el-table-column v-else prop="cpu" label="CPU"></el-table-column>
+              <el-table-column prop="elapsed" label="已运行" min-width="105"></el-table-column>
+              <el-table-column v-if="monitor.mode==='slurm'" prop="remaining" label="剩余时限" min-width="105"></el-table-column>
+            </el-table>
+          </div>
+        </template>
 
         <!-- ================= 总览 ================= -->
         <template v-if="page === 'overview'">
@@ -2030,12 +2187,12 @@
               <div class="stat-card">
                 <div class="label">正在运行的任务</div>
                 <div class="value">{{ ov.tasks.running }}<span class="unit">个</span></div>
-                <div class="sub">{{ ov.tasks.runningList.length ? ov.tasks.runningList.map(t => t.name).join(' · ') : '无' }}</div>
+                <div class="sub">{{ taskHint || (ov.tasks.runningList.length ? ov.tasks.runningList.map(t => t.name).join(' · ') : '无') }}</div>
               </div>
               <div class="stat-card">
                 <div class="label">已完成任务</div>
                 <div class="value">{{ ov.tasks.completed }}<span class="unit">个</span></div>
-                <div class="sub">任务记录共 {{ ov.tasks.total }} 条</div>
+                <div class="sub">{{ taskHint || ('任务记录共 ' + ov.tasks.total + ' 条') }}</div>
               </div>
               <div class="stat-card">
                 <div class="label">共享磁盘剩余</div>
@@ -2072,7 +2229,7 @@
                     <span class="title">运行中的任务</span><span class="spacer"></span>
                     <el-button size="small" @click="go('tasks')">全部任务</el-button>
                   </div>
-                  <div v-if="!ov.tasks.runningList.length" class="empty">当前没有运行中的任务</div>
+                  <div v-if="!ov.tasks.runningList.length" class="empty">{{ taskHint || '当前没有运行中的任务' }}</div>
                   <div v-for="t in ov.tasks.runningList" :key="t.name" class="task-mini" @click="openCurves(t)">
                     <div class="task-mini-head">
                       <span class="task-mini-name">{{ t.name }}</span>
@@ -2902,7 +3059,7 @@
 
         <div class="section-title">计算节点与远程目录</div>
         <div class="form-grid">
-          <label class="fld wide"><span>计算节点列表（空格 / 逗号分隔，禁止 admin）</span><el-input v-model="serverMgr.editing.nodesText" type="textarea" :rows="2" placeholder="node02 node03 node04 …" size="small"></el-input></label>
+          <label class="fld wide"><span>计算节点列表（禁止 admin） <el-button type="primary" link size="small" @click.prevent="serverMgr.editing.nodesText=labNodes().join(' ')">填入 node04–node20（17 个）</el-button></span><el-input v-model="serverMgr.editing.nodesText" type="textarea" :rows="2" placeholder="node04 node05 … node20" size="small"></el-input></label>
           <label class="fld wide"><span>远程工作目录</span><el-input v-model="serverMgr.editing.remoteBase" placeholder="/path/to/remote/project" size="small"></el-input></label>
         </div>
 
@@ -3129,12 +3286,12 @@
       <el-button type="primary" :disabled="!pyRun.node" :loading="pyRun.busy" @click="pythonAction()">{{ pyRun.log ? '刷新日志' : '预览命令' }}</el-button>
     </template>
   </el-dialog>
-  <el-dialog v-model="sftp.visible" title="远程文件 · SFTP" width="88%" top="6vh" append-to-body destroy-on-close :close-on-click-modal="false">
+  <el-dialog v-model="sftp.visible" @close="closeRemote" title="远程文件 · SFTP" width="88%" top="6vh" append-to-body destroy-on-close :close-on-click-modal="false">
     <div style="display:flex;gap:8px;margin-bottom:12px">
       <el-button :disabled="sftp.busy" @click="manageRemote('list','')">起始目录</el-button>
       <el-button :disabled="sftp.busy || !sftp.path || sftp.path==='/'" @click="manageRemote('list',sftp.parent)">上一级</el-button>
-      <el-input v-model="sftp.input" :disabled="sftp.busy" placeholder="输入远程绝对目录，回车打开" @keyup.enter="manageRemote('list',sftp.input)" />
-      <el-button :loading="sftp.busy" @click="manageRemote('list',sftp.input)">打开 / 刷新</el-button>
+      <el-input v-model="sftp.input" :disabled="sftp.busy" placeholder="输入远程绝对目录，回车打开" @keyup.enter="manageRemote('refresh',sftp.input)" />
+      <el-button :loading="sftp.busy" @click="manageRemote('refresh',sftp.input)">打开 / 刷新</el-button>
     </div>
     <div class="small" style="margin-bottom:10px;overflow-wrap:anywhere">当前目录：{{ sftp.path || '未打开' }} · 共享账号下请只操作自己的文件</div>
     <el-table :data="sftp.entries" height="46vh" v-loading="sftp.busy" empty-text="暂无可显示的文件">

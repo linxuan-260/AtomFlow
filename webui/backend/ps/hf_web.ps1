@@ -410,7 +410,8 @@ for pid in $apps; do
   esac
 done
 '@
-        return $guard.Replace('{{APPROVED}}', $approved) + "`n" + $body
+        $gpuEnv = [IO.File]::ReadAllText((Join-Path $ScriptDir 'gpu_env.sh'), $Utf8NoBom)
+        return $gpuEnv + "`n" + $guard.Replace('{{APPROVED}}', $approved) + "`n" + $body
     }
     function Invoke-NodeBash([string]$node, [string]$bashBody, [int]$timeoutSec = 90) {
         $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($bashBody -replace "`r`n", "`n")))
@@ -533,11 +534,25 @@ PYEOF
             Emit @{ ok = ($r.Code -eq 0); data = @{ code = $r.Code; out = $r.Out.Trim() }; error = $(if ($r.Code -ne 0) { $r.Out.Trim() } else { $null }) }
         }
 
+        'monitor' {
+            $mode = if ($Name -eq 'ssh') { 'ssh' } else { 'auto' }
+            $allowed = @($Nodes | Where-Object { $_ -match '^[a-zA-Z0-9][a-zA-Z0-9._-]*$' -and $_ -ne 'admin' -and $_ -ne $Srv.host })
+            $tpl = [IO.File]::ReadAllText((Join-Path $ScriptDir 'monitor.sh'), $Utf8NoBom)
+            $r = Invoke-HfSSH ($tpl.Replace('{{MODE}}', $mode).Replace('{{NODES}}', ($allowed -join ' ')))
+            if ($r.Code -ne 0) { throw '无法读取集群监控快照，请检查 SSH 连接' }
+            Emit @{ ok = $true; data = @{ raw = $r.Out } }
+        }
+
         'nodes' {
-            $nl = ($Nodes -join ' ')
+            if ($Node) {
+                Assert-Node
+                $nl = $Node
+            } else {
+                $nl = ($Nodes -join ' ')
+            }
             $tpl = @'
 NODES="{{NODES}}"
-T=$(mktemp -d); i=0
+T=$(mktemp -d) || exit 1; i=0
 for n in $NODES; do
   i=$((i+1)); f=$(printf "%s/%02d" "$T" $i)
   (
@@ -556,6 +571,7 @@ UP=$(awk '{print int($1)}' /proc/uptime 2>/dev/null)
 echo "HOST=$H"; echo "MODEL=$MD"; echo "PHYS=$PH"; echo "LOG=$LO"; echo "VIS=$VI"; echo "LOAD=$LD"; echo "MEMT_KB=$MT"; echo "MEMA_KB=$MA"; echo "UPTIME_S=$UP"; echo "DATE=$(date '+%Y-%m-%d %H:%M:%S')"
 nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>/dev/null | while IFS= read -r l; do echo "GPU=$l"; done
 nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader,nounits 2>/dev/null | while IFS= read -r l; do echo "GPUAPP=$l"; done
+echo "SAMPLE_TS=$(date +%s)"
 echo "PSBEGIN"
 ps -eo pid,comm,etimes,pcpu,pmem,rss,args --no-headers 2>/dev/null | awk '$4+0 >= 5.0 || $2 ~ /^(vasp_std|vasp_gam|vasp_ncl|vasp|gpumd|nep)$/ || $0 ~ /[a]tomflow-worker|[s]tart\.sh/ || $7 ~ /collect\.py/ || $7 ~ /check\.py/ {print}'
 echo "PSEND"
@@ -572,14 +588,22 @@ ZZEOF
   ) > "$f" 2>&1 &
 done
 wait
+if [ "{{FULL}}" = yes ]; then
 echo "###DISK"
 df -B1 "{{BASE}}" /home 2>/dev/null | awk 'NR>1{print "DISK="$6"|"$2"|"$3"|"$4"|"$5}'
 echo "###ADMIN"
 hostname
 date '+%F %T'
+fi
 cat "$T"/* 2>/dev/null
 rm -rf "$T"
 '@
+            if ($Node) {
+                # Keep the same CPU/GPU/process accounting, skip shared disk checks.
+                $tpl = $tpl.Replace('{{FULL}}', 'no').Replace('timeout 22 ssh', 'timeout 10 ssh').Replace('ConnectTimeout=8', 'ConnectTimeout=4')
+            } else {
+                $tpl = $tpl.Replace('{{FULL}}', 'yes')
+            }
             $cmd = $tpl.Replace('{{NODES}}', $nl).Replace('{{BASE}}', [string]$Srv.base)
             $r = Invoke-HfSSH $cmd
             Emit @{ ok = ($r.Code -eq 0); data = @{ code = $r.Code; raw = $r.Out }; error = $(if ($r.Code -ne 0) { $r.Out.Trim() } else { $null }) }
@@ -744,6 +768,12 @@ echo '[incoming]'; ls -1t '{{BASE}}/{{INC}}' 2>/dev/null | head -30
                 $target -match '(^|/)\.\.(/|$)' -or $target -match '[\\\x00-\x1f]') { throw '目标路径不合法' }
             Send-FileToServer ([string]$p.local) $target $false
             Emit @{ ok = $true; data = @{ ok = $true } }
+        }
+
+        'files_browse' {
+            $auth = Get-SftpAuth
+            [HfSsh]::BrowsePipe = $true
+            $null = Get-SftpLines '/' $auth
         }
 
         'ws_list' {

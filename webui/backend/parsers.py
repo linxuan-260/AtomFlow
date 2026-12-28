@@ -209,7 +209,7 @@ def parse_nodes_raw(raw, now_ts=None):
             'cpu_pct': cpu_pct, 'cores_busy': cores_busy,
             'mem_total_gb': mem_total_gb, 'mem_avail_gb': mem_avail_gb,
             'mem_used_gb': mem_used_gb, 'mem_pct': mem_pct,
-            'uptime_s': int(_num('UPTIME_S')), 'date': h.get('DATE', ''),
+            'sampleTs': _num('SAMPLE_TS'), 'uptime_s': int(_num('UPTIME_S')), 'date': h.get('DATE', ''),
             'gpus': gpus, 'gpu_apps': gpu_apps,
             'has_gpu': len(gpus) > 0,
             'gpu_name': gpus[0]['name'] if gpus else '',
@@ -475,6 +475,10 @@ def detect_fatal(text):
         s = ln.strip()
         if not s:
             continue
+        missing = re.search(r'error while loading shared libraries:\s*([^:\s]+):.*No such file or directory', s, re.I)
+        if missing:
+            return {'category': 'missing_library', 'line': s[:240],
+                    'reason': '无法加载动态库 %s，请检查计算节点的 LD_LIBRARY_PATH 和库版本' % missing.group(1)[:96]}
         for pat, label in _FATAL_RULES:
             if pat.search(s):
                 return {'category': 'fatal_log', 'reason': label, 'line': s[:240]}
@@ -607,3 +611,50 @@ def parse_gpu_check(raw):
         })
     res['busy'] = len(res['processes']) > 0
     return res
+
+
+def parse_monitor(raw):
+    """Parse scheduler jobs or group same-account processes without assuming ownership."""
+    nodes, jobs, groups = {}, [], {}
+    result = {'mode': '', 'account': '', 'fallback': False}
+    for line in raw.splitlines():
+        parts = line.strip().split('|')
+        tag = parts[0]
+        if tag == 'MODE' and parts[1:] in (['ssh'], ['slurm']):
+            result['mode'] = parts[1]
+        elif tag == 'ACCOUNT' and len(parts) == 2:
+            result['account'] = parts[1]
+        elif tag == 'WARN':
+            result['fallback'] = True
+        elif tag == 'NODE' and len(parts) >= 6:
+            _, node, state, cores, mem, gpu = parts[:6]
+            nodes[node] = dict(node=node, state=state, cpu=cores, memory=mem, gpu=gpu)
+        elif tag == 'JOB' and len(parts) >= 8:
+            _, job, state, elapsed, limit, hosts, cpu, name = line.split('|', 7)
+            jobs.append(dict(id=job, state=state, elapsed=elapsed, remaining=limit,
+                             nodes=hosts or '—', cpu=cpu, name=name))
+        elif tag == 'DOWN' and len(parts) == 2:
+            nodes[parts[1]] = dict(node=parts[1], state='未响应')
+        elif tag == 'SSH' and len(parts) >= 3:
+            node = parts[1]
+            if parts[2] == 'STAT' and len(parts) == 7:
+                nodes[node] = dict(node=node, state='在线', cpu=parts[3] + ' / ' + parts[4],
+                                   memory=parts[5], gpu=parts[6] or '—')
+            elif parts[2] == 'PROC' and len(parts) == 8:
+                pid, group, age, program, folder = parts[3:]
+                if not all(v.isdigit() and len(v) <= 12 for v in (pid, group, age)):
+                    continue
+                key = (node, group, program, folder)
+                row = groups.setdefault(key, dict(nodes=node, id=group, name=folder or '—',
+                                                  program=program, count=0, age=0, pids=[]))
+                row['pids'].append(pid)
+                row['count'] += 1
+                row['age'] = max(row['age'], int(age))
+    if not result['mode']:
+        raise ValueError('未取得监控数据')
+    for row in groups.values():
+        h, rest = divmod(row['age'], 3600)
+        row['elapsed'] = '%d:%02d:%02d' % (h, rest // 60, rest % 60)
+        jobs.append(row)
+    result.update(nodes=[nodes[n] for n in sorted(nodes)], jobs=sorted(jobs, key=lambda j: (j['nodes'], j['id'])))
+    return result

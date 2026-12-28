@@ -32,6 +32,10 @@ Copy-Item -Recurse -Force (Join-Path $built '*') $stage
 foreach ($f in @('hf.ps1', 'hf.cmd', '_hfssh.cs', 'config.example.json', 'VERSION', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
     Copy-Item -Force (Join-Path $root $f) (Join-Path $stage $f)
 }
+# The standalone hf.ps1 also needs the GPU environment helper outside PyInstaller.
+$cliPs = Join-Path $stage 'webui/backend/ps'
+New-Item -ItemType Directory -Path $cliPs -Force | Out-Null
+Copy-Item -Force (Join-Path $root 'webui/backend/ps/gpu_env.sh') $cliPs
 Copy-Item -Recurse -Force (Join-Path $root 'licenses') (Join-Path $stage 'licenses')
 $sshVendor = Join-Path $here 'vendor\ssh'
 if (-not (Test-Path (Join-Path $sshVendor 'Posh-SSH\4.0.0\Assembly\Renci.SshNet.dll'))) { throw "缺少自带 SSH 组件：$sshVendor" }

@@ -112,3 +112,42 @@ class RemoteFiles(unittest.TestCase):
             out = Path(root) / 'Downloads' / 'AtomFlow'
             self.assertEqual(list(out.iterdir()), [])
 
+
+    def test_browser_home_and_close(self):
+        token = 'a' * 32
+        with patch.object(app.ps_bridge, 'browser') as browser, patch('app.workspace.browse_remote') as old:
+            browser.listing.return_value = {'path':'/home/demo', 'entries':[]}
+            res = app.manage_files('list', dict(path='', browser=token), self.request)
+            self.assertEqual(res['parent'], '/home')
+            old.assert_not_called()
+            app.manage_files('close', dict(browser=token), self.request)
+            browser.close.assert_called_once_with(token)
+            with self.assertRaises(app.HTTPException):
+                app.manage_files('list', dict(path='/a/../b', browser=token), self.request)
+            browser.listing.assert_called_once()
+
+    def test_browser_session(self):
+        bridge = app.ps_bridge
+        session = bridge.BrowseSession()
+        self.addCleanup(session.close)
+        app.auth.get_auth().profile_id = 'one'
+        def response(raw):
+            return b'@@LIST@@Lw==:' + base64.b64encode(raw.encode()) + b'\n'
+        proc, other = Mock(), Mock()
+        proc.stdout.readline.side_effect = [response('D|0||目录\nL|0||link\n'), response(''), b'']
+        other.stdout.readline.return_value = response('F|3||ok')
+        with patch.object(bridge, '_options', return_value={}), patch.object(
+                bridge.subprocess, 'Popen', side_effect=[proc, other]) as popen:
+            listing = session.listing('one','w','/')
+            self.assertEqual([e['name'] for e in listing['entries']], ['目录'])
+            self.assertEqual(session.listing('one','w','/')['entries'], [])
+            popen.assert_called_once()
+            self.assertEqual(session.listing('one','w','/')['entries'][0]['name'], 'ok')
+            self.assertEqual(popen.call_count, 2)
+            proc.stdin.close.assert_called_once()
+            session.close('stale')
+            other.stdin.close.assert_not_called()
+            app.auth.get_auth().profile_id = 'two'
+            with self.assertRaises(bridge.PsError):
+                session.listing('one','w','/')
+            other.stdin.close.assert_called_once()

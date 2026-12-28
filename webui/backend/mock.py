@@ -23,8 +23,6 @@ def _ts():
 
 NODES_BASE = [
     # node, online, load1, mem_total_gb, mem_avail_gb, gpus, vasp, gpumd
-    ('node02', False, 0, 0, 0, None, 0, 0),
-    ('node03', True, 1.01, 251.4, 223.7, None, 0, 0),
     ('node04', True, 24.0, 502.4, 370.1, None, 24, 0),
     ('node05', True, 22.0, 251.4, 231.3, ('NVIDIA GeForce RTX 4090', 92, 2905, 24564, 58), 20, 1),
     ('node06', True, 21.0, 251.4, 231.5, None, 20, 0),
@@ -32,6 +30,9 @@ NODES_BASE = [
     ('node08', True, 20.2, 502.4, 482.2, ('NVIDIA GeForce RTX 4090', 100, 2872, 24564, 61), 28, 1),
     ('node09', True, 18.3, 251.4, 239.4, None, 28, 0),
     ('node10', True, 20.0, 219.9, 192.6, None, 20, 0),
+    ('node11', True, 1.01, 251.4, 223.7, None, 0, 0),
+    *[('node%02d' % n, True, 0.5, 251.4, 220.0, None, 0, 0) for n in range(12, 20)],
+    ('node20', False, 0, 0, 0, None, 0, 0),
 ]
 
 
@@ -127,7 +128,7 @@ def _mk_tasks():
          'progress': 78.4, 'elapsedSec': 34872, 'etaSec': 9610, 'elapsedText': '09:41:12', 'etaText': '02:40:10',
          'stepsDone': 22362816, 'stepsTotal': 28524000, 'gpu': 'NVIDIA GeForce RTX 4090', 'report': False,
          'updatedAt': now - 6},
-        {'name': 'task_vasp_a', 'node': 'node03', 'dir': '/srv/shared/project/runs/task_vasp_a/20261223_195415/task_vasp_a/',
+        {'name': 'task_vasp_a', 'node': 'node11', 'dir': '/srv/shared/project/runs/task_vasp_a/20261223_195415/task_vasp_a/',
          'startTime': '2026-12-23 20:06:44', 'status': 'completed', 'kind': 'gpumd',
          'stageText': '3800 K → 1500 K', 'stageName': 'quench',
          'progress': 100.0, 'elapsedSec': 10240, 'etaSec': 0, 'elapsedText': '02:50:40', 'etaText': '00:00:00',
@@ -161,7 +162,7 @@ def _mk_tasks():
           'FAILED. Inspect status.log, log and pilot/log'], '2026-12-24 09:10:02'),
         ('demo_stall', 'node05', 'stalled', 'GPUMD 超过 300 秒无计算进展（数据文件最后更新于 00:05:00，距今 00:06:12）', 'stalled',
          '03:25:00', 12300, ['Dump thermo every 1600 steps.', '    ...no new thermo lines for 372 s...'], '2026-12-24 08:20:11'),
-        ('demo_unreach', 'node02', 'unreachable', '节点 node02 离线或 SSH 无法连接，无法确认任务状态（不判定为异常）', 'unreachable',
+        ('demo_unreach', 'node20', 'unreachable', '节点 node20 离线或 SSH 无法连接，无法确认任务状态（不判定为异常）', 'unreachable',
          '01:23:20', 5000, [], '2026-12-24 07:00:00'),
     ]:
         t = {'name': nm, 'node': node, 'dir': '/srv/shared/project/runs/%s/20261224_demo/%s/' % (nm, nm),
@@ -726,7 +727,7 @@ class MockService:
             {'package': 'task_vasp_a', 'stamp': '2026-12-23_195415',
              'path': 'results/task_vasp_a/2026-12-23_195415',
              'tars': [{'name': 'task_vasp_a_report.tar.gz', 'size': 1843200, 'mtime': '2026-12-23 23:10:02'}],
-             'metadata': {'task_name': 'task_vasp_a', 'node': 'node03', 'report_sha256': 'ab12…f0',
+             'metadata': {'task_name': 'task_vasp_a', 'node': 'node11', 'report_sha256': 'ab12…f0',
                           'report_size': 1843200, 'report_archived': True, 'download_time': now}},
             {'package': 'task_vasp_c', 'stamp': '2026-12-22_091500',
              'path': 'results/task_vasp_c/2026-12-22_091500',

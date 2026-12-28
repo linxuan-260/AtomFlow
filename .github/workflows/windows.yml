@@ -1,7 +1,7 @@
 name: Windows installer
 on:
   push:
-    branches: ['release/beta3']
+    branches: ['release/beta4']
   workflow_dispatch:
 permissions:
   contents: write
@@ -24,6 +24,16 @@ jobs:
           python -c "import shutil, subprocess; subprocess.run([shutil.which('bash'),'--version'],check=True)"
           python -m unittest discover -s tests
       - run: node --test tests/submission_feedback.test.js
+      - name: Verify Windows PowerShell bridge
+        shell: powershell
+        run: |
+          & ./tests/submit_bridge.ps1
+      - name: Compile SSH.NET bindings without the test stub
+        shell: powershell
+        run: |
+          $ssh = (Resolve-Path 'desktop/vendor/ssh/Posh-SSH/4.0.0/Assembly/Renci.SshNet.dll').Path
+          [void][Reflection.Assembly]::LoadFrom($ssh)
+          Add-Type -Path ./_hfssh.cs -ReferencedAssemblies @($ssh, "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/netstandard.dll")
       - name: Include dependency notices
         run: python desktop/collect_notices.py
       - name: Build and verify installation
@@ -36,7 +46,7 @@ jobs:
           $dest = Join-Path $env:RUNNER_TEMP 'TestAtomFlow'
           $install = Start-Process -FilePath $setup -ArgumentList "/S /DIR=$dest" -PassThru -Wait
           if ($install.ExitCode -ne 0) { throw 'Installation failed' }
-          foreach ($file in 'VERSION','LICENSE','THIRD_PARTY_NOTICES.md','_hfssh.cs','hf.ps1') {
+          foreach ($file in 'VERSION','LICENSE','THIRD_PARTY_NOTICES.md','_hfssh.cs','hf.ps1','webui/backend/ps/gpu_env.sh') {
             if ((Get-FileHash "$dest/$file").Hash -ne (Get-FileHash $file).Hash) { throw "Mismatch: $file" }
           }
           $env:HF_WEB_MOCK = '1'
@@ -50,7 +60,7 @@ jobs:
           if-no-files-found: error
 
       - name: Stage verified installer as a draft
-        if: github.event_name == 'push' && github.ref == 'refs/heads/release/beta3' && github.repository == 'linxuan-260/AtomFlow'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/release/beta4' && github.repository == 'linxuan-260/AtomFlow'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

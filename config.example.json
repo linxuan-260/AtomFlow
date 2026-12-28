@@ -15,8 +15,23 @@
   "repo": "your-org/your-packages",
   "branch": "main",
   "allowedNodes": [
-    "node01",
-    "node02"
+    "node04",
+    "node05",
+    "node06",
+    "node07",
+    "node08",
+    "node09",
+    "node10",
+    "node11",
+    "node12",
+    "node13",
+    "node14",
+    "node15",
+    "node16",
+    "node17",
+    "node18",
+    "node19",
+    "node20"
   ],
   "note": "复制为 config.json 后填写你自己的服务器信息；config.json 已被 .gitignore 忽略，请勿提交真实地址、账号或凭据。",
   "repoPath": "results"
