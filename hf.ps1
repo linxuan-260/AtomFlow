@@ -566,7 +566,11 @@ function Do-Start([string]$n, [string]$node) {
         }
     }
     $escapedDir = $dir.Replace("'", "'\''")
-    $r3 = Run-OnNode $node ("cd '" + $escapedDir + "' && bash start.sh " + $plan.prod)
+    $gpuEnv = ''
+    if ($plan.gpu) {
+        $gpuEnv = [IO.File]::ReadAllText((Join-Path $ScriptDir 'webui/backend/ps/gpu_env.sh')) + "`n"
+    }
+    $r3 = Run-OnNode $node ($gpuEnv + "cd '" + $escapedDir + "' && bash start.sh " + $plan.prod)
     Write-Host $r3.Out
     if ($r3.Code -ne 0 -or $r3.Out -notmatch '(?m)^(?:Started )?PID[=\s]+(\d+)\b') {
         Write-Log '启动未确认，请先检查进程和日志，勿重复提交'

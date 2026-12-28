@@ -475,6 +475,10 @@ def detect_fatal(text):
         s = ln.strip()
         if not s:
             continue
+        missing = re.search(r'error while loading shared libraries:\s*([^:\s]+):.*No such file or directory', s, re.I)
+        if missing:
+            return {'category': 'missing_library', 'line': s[:240],
+                    'reason': '无法加载动态库 %s，请检查计算节点的 LD_LIBRARY_PATH 和库版本' % missing.group(1)[:96]}
         for pat, label in _FATAL_RULES:
             if pat.search(s):
                 return {'category': 'fatal_log', 'reason': label, 'line': s[:240]}

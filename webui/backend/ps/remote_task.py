@@ -121,7 +121,7 @@ if mode == 'probe':
             res["log_finished"] = bool(re.search(r'Finished running GPUMD', txt))
             res["log_fatal"] = None
             for fl in txt.splitlines():
-                if re.search(r'CUDA\s+out\s+of\s+memory|cudaError|CUDA\s+[Ee]rror|out\s+of\s+memory|Segmentation\s+fault', fl, re.I):
+                if re.search(r'error while loading shared libraries:.*No such file or directory|CUDA\s+out\s+of\s+memory|cudaError|CUDA\s+[Ee]rror|out\s+of\s+memory|Segmentation\s+fault', fl, re.I):
                     res["log_fatal"] = fl.strip()[:240]
             res["log_finished"] = res.get("log_finished", False)
     f = latest(files, 'vasp.log', 3)

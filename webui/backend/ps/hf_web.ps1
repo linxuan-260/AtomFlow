@@ -410,7 +410,8 @@ for pid in $apps; do
   esac
 done
 '@
-        return $guard.Replace('{{APPROVED}}', $approved) + "`n" + $body
+        $gpuEnv = [IO.File]::ReadAllText((Join-Path $ScriptDir 'gpu_env.sh'), $Utf8NoBom)
+        return $gpuEnv + "`n" + $guard.Replace('{{APPROVED}}', $approved) + "`n" + $body
     }
     function Invoke-NodeBash([string]$node, [string]$bashBody, [int]$timeoutSec = 90) {
         $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($bashBody -replace "`r`n", "`n")))

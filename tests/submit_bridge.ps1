@@ -108,3 +108,7 @@ $Node = 'node21'
 $blocked = $false
 try { & $probe } catch { $blocked = $true }
 if (!$blocked) { throw 'unexpected node accepted' }
+
+$gpuLaunch = Add-GpuGuard @{gpuIds=@(0); approvedPids=@()} 'bash start.sh full'
+if (!$gpuLaunch.Contains('. /etc/profile') -or $gpuLaunch.IndexOf('. /etc/profile') -gt $gpuLaunch.IndexOf('nvidia-smi') -or !$gpuLaunch.EndsWith('bash start.sh full')) { throw 'Missing GPU environment or guard' }
+if ((Add-GpuGuard @{gpuIds=@()} 'bash run.sh') -ne 'bash run.sh') { throw 'Unexpected CPU environment change' }
