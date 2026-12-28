@@ -1,0 +1,8 @@
+Bundled SSH components for AtomFlow standalone installer
+
+Posh-SSH 4.0.0 (Posh-SSH.psd1 / Posh-SSH.psm1 / PoshSSH.dll / Assembly / Format)
+Author: Carlos Perez
+Copyright: (c) 2024 Carlos Perez. All rights reserved.
+Source: installed Windows PowerShell module Posh-SSH 4.0.0
+Includes SSH.NET (Renci.SshNet.dll) and BouncyCastle.Cryptography.dll dependencies as shipped by the module.
+These files are bundled so AtomFlow can run without installing Posh-SSH system-wide.
