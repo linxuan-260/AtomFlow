@@ -2,9 +2,9 @@
   <img src="desktop/assets/app.png" width="88" alt="AtomFlow 图标">
   <h1>AtomFlow</h1>
   <p><strong>在 Windows 桌面上管理 Linux 集群里的科研计算</strong></p>
-  <p>v1.0.0-beta.3 · Windows 10 / 11 · SSH / SFTP</p>
+  <p>v1.0.0-beta.4 · Windows 10 / 11 · SSH / SFTP</p>
   <p>
-    <a href="https://github.com/linxuan-260/AtomFlow/releases/download/v1.0.0-beta.3/AtomFlow-Setup-1.0.0-beta.3.exe"><strong>下载 Windows x64 安装包</strong></a> ·
+    <a href="https://github.com/linxuan-260/AtomFlow/releases/download/v1.0.0-beta.4/AtomFlow-Setup-1.0.0-beta.4.exe"><strong>下载 Windows x64 安装包</strong></a> ·
     <a href="#快速开始">快速开始</a> ·
     <a href="GUIDE.md">完整使用指南</a> ·
     <a href="examples/self-check/README.md">示例任务</a> ·
@@ -40,7 +40,7 @@ AtomFlow 面向允许直接在计算节点运行任务的课题组集群。登�
 
 ### 1. 安装 Windows 桌面版（推荐：双击安装）
 
-从 [Releases](https://github.com/linxuan-260/AtomFlow/releases/tag/v1.0.0-beta.3) 下载 [`AtomFlow-Setup-1.0.0-beta.3.exe`](https://github.com/linxuan-260/AtomFlow/releases/download/v1.0.0-beta.3/AtomFlow-Setup-1.0.0-beta.3.exe)，双击运行，按向导完成安装。安装到当前用户目录（默认 `%LOCALAPPDATA%\Programs\AtomFlow`），无需管理员权限，自动创建桌面与开始菜单快捷方式。
+从 [Releases](https://github.com/linxuan-260/AtomFlow/releases/tag/v1.0.0-beta.4) 下载 [`AtomFlow-Setup-1.0.0-beta.4.exe`](https://github.com/linxuan-260/AtomFlow/releases/download/v1.0.0-beta.4/AtomFlow-Setup-1.0.0-beta.4.exe)，双击运行，按向导完成安装。安装到当前用户目录（默认 `%LOCALAPPDATA%\Programs\AtomFlow`），无需管理员权限，自动创建桌面与开始菜单快捷方式。
 
 > 安装包未进行代码签名。可使用 PowerShell 的 `Get-FileHash` 核对发布页提供的 SHA256。遇到安全拦截时请暂停安装并记录提示。
 

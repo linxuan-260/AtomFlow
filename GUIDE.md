@@ -1,6 +1,6 @@
 # AtomFlow Beta
 
-**版本：v1.0.0-beta.3（Beta 测试版）**
+**版本：v1.0.0-beta.4（Beta 测试版）**
 
 AtomFlow 是一个通用科研计算任务管理工具：支持 Windows 桌面应用与本地 Web UI，通过 SSH/SFTP 管理远程集群上的个人工作空间、计算任务、资源监控与结果归档。本 Beta 版本面向课题组/个人自建集群场景，默认只监听本机回环地址 `127.0.0.1:8765`。
 
@@ -23,7 +23,7 @@ AtomFlow 是一个通用科研计算任务管理工具：支持 Windows 桌面�
 ```
 AtomFlow/
 ├─ README.md                 # 本文件
-├─ VERSION                   # 1.0.0-beta.3
+├─ VERSION                   # 1.0.0-beta.4
 ├─ config.example.json       # 配置模板（复制为 config.json 后填写，自行保留）
 ├─ hf.ps1 / hf.cmd           # PowerShell 命令行助手（标准计算包、登录、同步等）
 ├─ _hfssh.cs                 # SSH.NET + 主机指纹校验 + SFTP 工具类
@@ -42,7 +42,7 @@ AtomFlow/
 
 ### 1. 安装桌面版（推荐）
 
-从 [Releases](https://github.com/linxuan-260/AtomFlow/releases/tag/v1.0.0-beta.3) 下载 **`AtomFlow-Setup-1.0.0-beta.3.exe`** 并双击安装。安装程序仅写入当前用户目录（默认 `%LOCALAPPDATA%\Programs\AtomFlow`），创建桌面/开始菜单快捷方式与卸载入口，不请求管理员权限。
+从 [Releases](https://github.com/linxuan-260/AtomFlow/releases/tag/v1.0.0-beta.4) 下载 **`AtomFlow-Setup-1.0.0-beta.4.exe`** 并双击安装。安装程序仅写入当前用户目录（默认 `%LOCALAPPDATA%\Programs\AtomFlow`），创建桌面/开始菜单快捷方式与卸载入口，不请求管理员权限。
 
 - 自带 PyInstaller 打包的 Python 运行时与 SSH 组件（`runtime/ssh` 中随包携带 Posh-SSH / SSH.NET），**不需要** Python、pip、Git、PowerShell Posh-SSH 模块。
 - 不安装系统级 Python，不覆盖或修改电脑已有 Python / Anaconda，不修改 PATH。
@@ -130,7 +130,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./desktop/build_installer.ps
 
 ## Beta 说明
 
-- 当前版本为 `v1.0.0-beta.3`，接口、界面与配置格式可能在后续版本调整。
+- 当前版本为 `v1.0.0-beta.4`，接口、界面与配置格式可能在后续版本调整。
 - 问题反馈请通过仓库 Issues 提交，请勿在 Issue 中粘贴真实服务器地址、账号、密码、主机指纹或科研数据。
 
 ## Beta 3 组内验收
@@ -160,7 +160,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ./desktop/build_installer.ps
 
 点击「刷新日志」查看最近 8 KiB 输出。重新打开时，刷新目录，点击对应 atomflow-*.log 旁的「日志」，选择原节点查看。exit=0 表示进程正常退出，仍应核对脚本输出。未收到启动确认时先检查日志，避免重复运行。刷新目录后可下载结果。此类运行暂不进入任务列表。
 
-## 精简监控（beta.4 开发分支）
+## 精简监控
 
 登录后点击「精简监控」，无需导入计算包。开启自动刷新后，该页在前台每 30 秒尝试更新，也可手动刷新。实际耗时受网络和节点响应影响，尚未在真实集群测速。
 
