@@ -560,12 +560,33 @@ def api_gpu():
     return {'gpus': items, 'generated_at': nd.get('generated_at')}
 
 
+@app.get('/api/monitor')
+def api_monitor(mode: str = 'auto'):
+    if mode not in ('auto', 'ssh'):
+        raise HTTPException(400, '未知监控模式')
+    if getattr(_svc(), 'mock', False):
+        raw = 'ACCOUNT|demo\n' + (
+            'MODE|ssh\nSSH|node01|STAT|2|32|61440|85\nSSH|node01|PROC|12|10|3600|gpumd|sample'
+            if mode == 'ssh' else
+            'MODE|slurm\nNODE|node01|mixed|2/30/0/32|65536|gpu:1\nJOB|10|RUNNING|1:00:00|3:00:00|node01|2|sample')
+    else:
+        raw = ps_bridge.run_ps('monitor', name=mode, timeout=40).get('raw') or ''
+    try:
+        return service.parsers.parse_monitor(raw)
+    except ValueError as exc:
+        raise HTTPException(502, str(exc))
+
+
 @app.get('/api/overview')
-def api_overview(force: int = 0):
+def api_overview(force: int = 0, resources_only: int = 0):
     svc = _svc()
-    nd = svc.nodes(force=bool(force))
-    tasks = svc.tasks(force=bool(force))
-    info = svc.info()
+    if resources_only and isinstance(svc, service.LiveService):
+        nd = svc.nodes(force=bool(force), quick=True)
+        info = svc._info[1] or {}
+    else:
+        nd = svc.nodes(force=bool(force))
+        info = svc.info()
+    tasks = [] if resources_only else svc.tasks(force=bool(force))
     nodes = nd.get('nodes', [])
     online = [n for n in nodes if n.get('online')]
     cpu_vals = [n.get('cpu_pct') or 0 for n in online]

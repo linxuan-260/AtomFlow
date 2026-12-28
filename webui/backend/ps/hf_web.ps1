@@ -533,6 +533,15 @@ PYEOF
             Emit @{ ok = ($r.Code -eq 0); data = @{ code = $r.Code; out = $r.Out.Trim() }; error = $(if ($r.Code -ne 0) { $r.Out.Trim() } else { $null }) }
         }
 
+        'monitor' {
+            $mode = if ($Name -eq 'ssh') { 'ssh' } else { 'auto' }
+            $allowed = @($Nodes | Where-Object { $_ -match '^[a-zA-Z0-9][a-zA-Z0-9._-]*$' -and $_ -ne 'admin' -and $_ -ne $Srv.host })
+            $tpl = [IO.File]::ReadAllText((Join-Path $ScriptDir 'monitor.sh'), $Utf8NoBom)
+            $r = Invoke-HfSSH ($tpl.Replace('{{MODE}}', $mode).Replace('{{NODES}}', ($allowed -join ' ')))
+            if ($r.Code -ne 0) { throw '无法读取集群监控快照，请检查 SSH 连接' }
+            Emit @{ ok = $true; data = @{ raw = $r.Out } }
+        }
+
         'nodes' {
             $nl = ($Nodes -join ' ')
             $tpl = @'
@@ -556,6 +565,7 @@ UP=$(awk '{print int($1)}' /proc/uptime 2>/dev/null)
 echo "HOST=$H"; echo "MODEL=$MD"; echo "PHYS=$PH"; echo "LOG=$LO"; echo "VIS=$VI"; echo "LOAD=$LD"; echo "MEMT_KB=$MT"; echo "MEMA_KB=$MA"; echo "UPTIME_S=$UP"; echo "DATE=$(date '+%Y-%m-%d %H:%M:%S')"
 nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>/dev/null | while IFS= read -r l; do echo "GPU=$l"; done
 nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader,nounits 2>/dev/null | while IFS= read -r l; do echo "GPUAPP=$l"; done
+echo "SAMPLE_TS=$(date +%s)"
 echo "PSBEGIN"
 ps -eo pid,comm,etimes,pcpu,pmem,rss,args --no-headers 2>/dev/null | awk '$4+0 >= 5.0 || $2 ~ /^(vasp_std|vasp_gam|vasp_ncl|vasp|gpumd|nep)$/ || $0 ~ /[a]tomflow-worker|[s]tart\.sh/ || $7 ~ /collect\.py/ || $7 ~ /check\.py/ {print}'
 echo "PSEND"

@@ -59,6 +59,7 @@
       return {
         nav: [
           { key: 'overview', glyph: '▦', label: '总览', title: '总览', sub: '超算资源与任务一屏掌握' },
+          { key: 'monitor', glyph: '◫', label: '精简监控', title: '精简监控', sub: '集群与账号 · 只读' },
           { key: 'nodes', glyph: '▤', label: '超算节点', title: '超算节点', sub: '9 个计算节点资源与进程' },
           { key: 'gpu', glyph: '◈', label: 'GPU 监控', title: 'GPU 监控', sub: 'GPU 利用率 · 显存 · 进程' },
           { key: 'tasks', glyph: '▷', label: '计算任务', title: '计算任务', sub: '进度与 ETA 由真实日志计算' },
@@ -79,7 +80,7 @@
         errorMsg: '',
         meta: null,
         settings: null,
-        ov: null,
+        ov: null, monitor: null, monitorMode: 'auto', sessionEpoch: 0, refreshId: null, taskHint: '',
         nodeData: { nodes: [], disks: [], generated_at: null },
         taskData: [],
         pkgData: null,
@@ -123,7 +124,7 @@
         upload: { kind: 'folder', name: '', template: 'auto', scriptName: 'run.sh', scriptContent: '#!/bin/bash\necho "hello from AtomFlow task"\n', busy: false, error: '', progress: '' },
         customSubmitDlg: { visible: false, node: '', pre: null, command: '', confirm: false, gpuAck: false, checking: false, receipt: '', submitting: false, out: '', error: '' },
         remoteFilesDlg: { visible: false, taskName: '', taskUuid: '', path: '', entries: [], selected: {}, rulesText: '', loading: false, error: '', downloading: false, alsoPush: false, preview: null, ghConfirm: false, publishing: false, out: '', dest: '' },
-        _tick: 0, _timer: null, _logTimer: null, _atomRaf: null, _atomResize: null
+        refreshTicks: 0, _timer: null, _logTimer: null, _atomRaf: null, _atomResize: null
       };
     },
     computed: {
@@ -356,7 +357,7 @@
       resetMainData() {
         this.pyRun.visible = false;
         this.sftp.visible = false;
-        this.ov = null;
+        this.ov = null; this.monitor = null; this.sessionEpoch++; this.taskHint = '';
         this.nodeData = { nodes: [], disks: [], generated_at: null };
         this.taskData = []; this.pkgData = null; this.resultsData = null; this.historyData = null;
         this.lastUpdate = null; this.errorMsg = '';
@@ -1032,6 +1033,11 @@
         if (!this.entered) return;
         if (this.navDisabled(key)) { EP.ElMessage.info('离线模式仅支持查看本地历史任务与计算结果'); return; }
         if (this.page === key && !this.errorMsg) { this.manualRefresh(); return; }
+        // Let a read-only snapshot start even if the overview is still probing directories.
+        if (this.loading && this.page === 'overview' && key === 'monitor') {
+          this.loading = false;
+          this.refreshId = null;
+        }
         this.page = key;
         try { history.replaceState(null, '', '#' + key); } catch (e) { /* ignore */ }
         this.refresh(false);
@@ -1039,7 +1045,27 @@
       // ---------- loading ----------
       async loadMeta() { this.meta = await api('/api/meta'); },
       async loadSettings() { this.settings = await api('/api/settings'); return this.settings; },
-      async loadOverview(force) { this.ov = await api('/api/overview' + (force ? '?force=1' : '')); this.lastUpdate = new Date(); },
+      async loadOverview(force, id) {
+        const epoch = this.sessionEpoch;
+        const ov = await api('/api/overview?resources_only=1' + (force ? '&force=1' : ''));
+        if (id !== this.refreshId || epoch !== this.sessionEpoch || this.page !== 'overview') return;
+        ov.tasks = this.ov ? this.ov.tasks : { running:'—', completed:'—', total:'—', runningList:[] };
+        this.ov = ov;
+        this.lastUpdate = new Date();
+        this.taskHint = '正在更新任务…';
+        try {
+          const data = await api('/api/tasks' + (force ? '?force=1' : ''));
+          if (id !== this.refreshId || epoch !== this.sessionEpoch) return;
+          const rows = data.tasks || [];
+          const runningList = rows.filter(t => t.status === 'running');
+          this.ov.tasks = { total:rows.length, running:runningList.length, runningList,
+                            completed:rows.filter(t => t.status === 'completed').length };
+          this.taskHint = '';
+        } catch (e) {
+          if (id === this.refreshId && epoch === this.sessionEpoch) this.taskHint = '任务未更新';
+          throw e;
+        }
+      },
       async loadNodes(force) { this.nodeData = await api('/api/nodes' + (force ? '?force=1' : '')); this.lastUpdate = new Date(); },
       async loadTasks(force) { const r = await api('/api/tasks' + (force ? '?force=1' : '')); this.taskData = r.tasks || []; this.lastUpdate = new Date(); },
       async loadPackages(force) { this.pkgData = await api('/api/packages' + (force ? '?force=1' : '')); this.lastUpdate = new Date(); },
@@ -1051,7 +1077,9 @@
       },
       async manualRefresh() {
         if (this.loading) { EP.ElMessage.info('正在刷新，请稍候'); return; }
+        const page = this.page;
         await this.refresh(true);
+        if (page !== this.page) return;
         if (this.errorMsg) EP.ElMessage.error('刷新失败：' + this.errorMsg);
         else EP.ElMessage.success({message:'刷新完成', duration:1500});
       },
@@ -1061,9 +1089,18 @@
         if (this.isOffline && !['history', 'results', 'settings'].includes(this.page)) { this.page = 'history'; }
         this.errorMsg = '';
         const p = this.page;
+        const epoch = this.sessionEpoch;
+        const id = this.refreshId = Symbol();
         try {
           this.loading = true;
-          if (p === 'overview') { await this.loadOverview(force); }
+          if (p === 'overview') { await this.loadOverview(force, id); }
+          else if (p === 'monitor') {
+            const snapshot = await api('/api/monitor?mode=' + this.monitorMode);
+            if (epoch === this.sessionEpoch && this.page === p) {
+              this.monitor = snapshot;
+              this.lastUpdate = new Date();
+            }
+          }
           else if (p === 'nodes' || p === 'gpu') { await this.loadNodes(force); }
           else if (p === 'tasks') { await this.loadTasks(force); }
           else if (p === 'packages') { await this.loadPackages(force); await this.loadNodes(force); }
@@ -1075,18 +1112,21 @@
             if (!this.isOffline) await this.loadNodes(force);
           }
         } catch (e) {
-          this.errorMsg = (e && e.message) || String(e);
+          if (id === this.refreshId && epoch === this.sessionEpoch) this.errorMsg = (e && e.message) || String(e);
         } finally {
-          this.loading = false;
+          if (id === this.refreshId) {
+            this.loading = false;
+            if (this.entered && (this.page !== p || epoch !== this.sessionEpoch)) this.refresh(false);
+          }
         }
       },
       tick() {
         this.now = new Date();
-        this._tick++;
+        this.refreshTicks++;
         if (!this.entered) return;
         if (this.isOffline || !this.auth.loggedIn) return;
-        const sec = Number(this.refreshSec) || 10;
-        if (this._tick % sec !== 0) return;
+        const sec = this.page === 'monitor' ? 30 : Number(this.refreshSec) || 10;
+        if (this.refreshTicks % sec !== 0) return;
         if (!this.autoRefresh || document.hidden || this.loading || this.actionBusy) return;
         if (this.submitDlg.submitting || this.customSubmitDlg.submitting || this.submitDlg.checking || this.customSubmitDlg.checking || this.curvesDlg.loading || this.logDlg.loading) return;
         if (this.page === 'packages' || this.page === 'settings') {
@@ -1679,7 +1719,7 @@
       setAutoRefresh(v) { this.autoRefresh = !!v; try { localStorage.setItem('hf_auto', this.autoRefresh ? '1' : '0'); } catch (e) { /* ignore */ } },
       toggleMock(v) {
         this.patchSettings({ mock: !!v }, async () => {
-          this.ov = null; this.nodeData = { nodes: [], disks: [] }; this.taskData = []; this.pkgData = null; this.resultsData = null; this.historyData = null;
+          this.ov = null; this.monitor = null; this.sessionEpoch++; this.taskHint = ''; this.nodeData = { nodes: [], disks: [] }; this.taskData = []; this.pkgData = null; this.resultsData = null; this.historyData = null;
           await this.loadMeta(); await this.refresh(true);
         });
       },
@@ -1977,7 +2017,7 @@
       <h1>{{ pageTitle }}</h1><span class="sub">{{ pageSub }}</span>
       <div class="topbar-right">
         <span v-if="isMock" class="top-pill mock">模拟模式</span>
-        <span class="top-pill"><span class="live-dot" :class="{off: !autoRefresh}"></span>自动刷新 {{ refreshSec }}s</span>
+        <span class="top-pill"><span class="live-dot" :class="{off: !autoRefresh}"></span>自动刷新 {{ page === 'monitor' ? 30 : refreshSec }}s</span>
         <span>更新于 {{ lastUpdateText }}</span>
         <el-button size="small" :disabled="sftp.busy || isOffline" @click="manageRemote('open')">远程文件</el-button>
         <el-button size="small" title="手动刷新" :loading="loading" @click="manualRefresh()">{{ loading ? '刷新中…' : '⟳ 刷新' }}</el-button>
@@ -1998,6 +2038,47 @@
           <span style="flex:1"></span>
           <el-button size="small" :loading="loading" @click="manualRefresh()">重试</el-button>
         </div>
+
+        <template v-if="page === 'monitor'">
+          <div class="card" style="margin-bottom:16px">
+            <div class="card-head">
+              <span class="title">集群概况</span>
+              <span v-if="monitor" class="small muted">{{ monitor.mode === 'slurm' ? 'Slurm' : 'SSH' }} · {{ monitor.nodes.length }} 个节点</span>
+              <span class="spacer"></span>
+              <el-radio-group size="small" v-model="monitorMode" :disabled="loading" @change="monitor=null; refresh(true)">
+                <el-radio-button label="auto">自动识别</el-radio-button>
+                <el-radio-button label="ssh">直连 SSH</el-radio-button>
+              </el-radio-group>
+            </div>
+            <div v-if="!monitor" class="empty">{{ loading ? '正在获取监控快照…' : '暂无快照' }}</div>
+            <template v-else>
+              <div v-if="monitor.fallback" class="small muted">Slurm 查询失败，已切换到 SSH。</div>
+              <el-table :data="monitor.nodes" size="small" max-height="330" empty-text="没有可查询的节点，请检查服务器配置">
+                <el-table-column prop="node" label="节点" sortable></el-table-column>
+                <el-table-column prop="state" label="状态"></el-table-column>
+                <el-table-column prop="cpu" min-width="175" :label="monitor.mode==='ssh' ? '1 分钟负载 / 线程' : 'CPU 已分配/空闲/其他/总数'"></el-table-column>
+                <el-table-column prop="memory" min-width="128" :label="monitor.mode==='ssh' ? '可用内存 MiB' : '总内存 MiB'"></el-table-column>
+                <el-table-column prop="gpu" min-width="140" :label="monitor.mode==='ssh' ? 'GPU 利用率 %' : '配置资源 GRES'"></el-table-column>
+              </el-table>
+            </template>
+          </div>
+          <div v-if="monitor" class="card">
+            <div class="card-head"><span class="title">{{ monitor.account }} · {{ monitor.jobs.length }} {{ monitor.mode==='ssh' ? '组进程' : '个作业' }}</span>
+              <span class="spacer"></span><span class="small muted">共享账号可能包含其他成员的任务</span></div>
+            <p class="small muted">{{ monitor.mode==='ssh' ? '仅统计已响应节点上的常见计算程序和高 CPU 进程，按节点、进程组、程序和目录分组。' : '剩余时限来自调度器，实际完成时间取决于计算进度。' }}</p>
+            <el-table :data="monitor.jobs" size="small" stripe empty-text="本次未检测到匹配的任务">
+              <el-table-column prop="nodes" label="节点" sortable></el-table-column>
+              <el-table-column prop="name" min-width="145" :label="monitor.mode==='ssh' ? '工作目录名' : '作业名'"></el-table-column>
+              <el-table-column prop="id" :label="monitor.mode==='ssh' ? 'PGID' : '作业号'"></el-table-column>
+              <el-table-column v-if="monitor.mode==='ssh'" prop="program" label="程序"></el-table-column>
+              <el-table-column v-else prop="state" label="状态"></el-table-column>
+              <el-table-column v-if="monitor.mode==='ssh'" prop="count" label="进程数"></el-table-column>
+              <el-table-column v-else prop="cpu" label="CPU"></el-table-column>
+              <el-table-column prop="elapsed" label="已运行" min-width="105"></el-table-column>
+              <el-table-column v-if="monitor.mode==='slurm'" prop="remaining" label="剩余时限" min-width="105"></el-table-column>
+            </el-table>
+          </div>
+        </template>
 
         <!-- ================= 总览 ================= -->
         <template v-if="page === 'overview'">
@@ -2030,12 +2111,12 @@
               <div class="stat-card">
                 <div class="label">正在运行的任务</div>
                 <div class="value">{{ ov.tasks.running }}<span class="unit">个</span></div>
-                <div class="sub">{{ ov.tasks.runningList.length ? ov.tasks.runningList.map(t => t.name).join(' · ') : '无' }}</div>
+                <div class="sub">{{ taskHint || (ov.tasks.runningList.length ? ov.tasks.runningList.map(t => t.name).join(' · ') : '无') }}</div>
               </div>
               <div class="stat-card">
                 <div class="label">已完成任务</div>
                 <div class="value">{{ ov.tasks.completed }}<span class="unit">个</span></div>
-                <div class="sub">任务记录共 {{ ov.tasks.total }} 条</div>
+                <div class="sub">{{ taskHint || ('任务记录共 ' + ov.tasks.total + ' 条') }}</div>
               </div>
               <div class="stat-card">
                 <div class="label">共享磁盘剩余</div>
@@ -2072,7 +2153,7 @@
                     <span class="title">运行中的任务</span><span class="spacer"></span>
                     <el-button size="small" @click="go('tasks')">全部任务</el-button>
                   </div>
-                  <div v-if="!ov.tasks.runningList.length" class="empty">当前没有运行中的任务</div>
+                  <div v-if="!ov.tasks.runningList.length" class="empty">{{ taskHint || '当前没有运行中的任务' }}</div>
                   <div v-for="t in ov.tasks.runningList" :key="t.name" class="task-mini" @click="openCurves(t)">
                     <div class="task-mini-head">
                       <span class="task-mini-name">{{ t.name }}</span>

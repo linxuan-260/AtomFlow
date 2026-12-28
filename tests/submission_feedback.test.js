@@ -128,3 +128,26 @@ test('Git settings are opt-in and scoped to the exact repository path and ZIP co
   assert.equal(ui.customSubmitDlg.git.spec.command,'bash run.sh');
   assert.equal(ui.draft.id,'draft');
 });
+
+test('monitor can open during overview probes and ignores old errors', async () => {
+  let fail;
+  const ui = fixture(async path => {
+    if (path.startsWith('/api/overview')) return response({nodes:{online:3}});
+    if (path.startsWith('/api/tasks')) return new Promise((_, reject) => { fail = reject; });
+    if (path === '/api/monitor?mode=auto') return response({account:'demo'});
+    throw Error(path);
+  });
+  ui.page = 'overview';
+  ui.monitorMode = 'auto';
+  const pending = ui.refresh(false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.ov.nodes.online, 3);
+  assert.equal(ui.ov.tasks.running, '—');
+  ui.go('monitor');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ui.monitor.account, 'demo');
+  fail(Error('late'));
+  await pending;
+  assert.equal(ui.errorMsg, '');
+  assert.equal(ui.loading, false);
+});
