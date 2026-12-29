@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 PACKED = getattr(sys, 'frozen', False)
 if not PACKED:
     sys.path.insert(0, str(HERE.parents[1] / 'webui/backend'))
-from parsers import parse_monitor
+from .meters import parse as parse_monitor
 
 
 def endpoint(home, pid, host, prefix):

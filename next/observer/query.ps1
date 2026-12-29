@@ -55,7 +55,6 @@ try {
             }
             $mode = if ($request.op -eq 'ssh') {'ssh'} else {'auto'}
             $body = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'monitor.sh')).Replace('{{MODE}}',$mode).Replace('{{NODES}}',($nodes -join ' '))
-            $body = $body.Replace("BatchMode=yes","BatchMode=yes -o UpdateHostKeys=no -o ControlMaster=no -o ControlPath=none")
             $run = 'bash -s'
         }
         $command = 'echo ' + (Encode ($body -replace "`r`n","`n")) + ' | base64 -d | ' + $run

@@ -44,6 +44,7 @@ def table(op, data):
             keys = ('nodes','name','id','program','count','elapsed')
         return cols, [tuple(r[k] for k in keys) for r in data['jobs']], title
     cols = (('节点','状态','CPU 分配/空闲/其他/总','总内存 MiB','GRES') if slurm else
-            ('节点','状态','负载 / 线程','可用内存 MiB','GPU 利用率 %'))
-    return cols, [tuple(n.get(k) for k in ('node','state','cpu','memory','gpu'))
+            ('节点','状态','负载 / 线程','可用/总内存 MiB','GPU %、已用及总显存 MiB','CPU %'))
+    keys = ('node','state','cpu','memory','gpu') + (() if slurm else ('busy',))
+    return cols, [tuple(n.get(k) for k in keys)
                   for n in data['nodes']], title

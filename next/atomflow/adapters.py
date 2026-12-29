@@ -2,29 +2,37 @@
 import json
 from pathlib import Path
 import sqlite3
-from stat import S_ISREG
+from stat import S_ISREG, S_ISDIR
 
 from .core import Observation, PackageSnapshot, RunRecord, TaskSpec, UNKNOWN
 
 
 def snapshot_folder(root: Path, limit=16 * 1024 * 1024) -> PackageSnapshot:
-    """Bounded fixture reader for trusted local demo folders only."""
-    if root.is_symlink() or not root.is_dir():
-        raise ValueError("Expected a local directory")
+    """Bounded snapshot of a trusted local folder, excluding no files silently."""
     files = []
-    for path in sorted(root.rglob('*')):
-        if path.is_symlink():
+    stack = [root]
+    count = 0
+    while stack:
+        path = stack.pop()
+        info = path.lstat()
+        if path.is_symlink() or getattr(info,'st_file_attributes',0) & 1024:
             raise ValueError("Links not supported")
-        if path.is_dir():
+        if S_ISDIR(info.st_mode):
+            for child in path.iterdir():
+                count += 1
+                if count > 1000:
+                    raise ValueError("Too many entries")
+                stack.append(child)
             continue
-        if not S_ISREG(path.stat().st_mode) or len(files) >= 1000:
-            raise ValueError("Unsupported entry or too many files")
+        if path == root or not S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError("Unsupported entry or too large")
         with path.open('rb') as src:
             data = src.read(limit + 1)
         limit -= len(data)
         if limit < 0:
             raise ValueError("Demo snapshot too large")
         files.append((path.relative_to(root).as_posix(), data))
+    files.sort()
     return PackageSnapshot(tuple(files))
 
 

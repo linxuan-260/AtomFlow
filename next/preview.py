@@ -11,6 +11,7 @@ from observer.bridge import ReadSession, HERE
 from observer.catalog import profiles, binding, legacy, absolute
 from observer.view import View, table
 from planner import Planner
+from observer.meters import draw
 
 
 class Preview:
@@ -22,7 +23,7 @@ class Preview:
         self.items = []
         self.connected = False
         self.busy = False
-        root.title('AtomFlow   /   M3 插件预览')
+        root.title('AtomFlow   /   M4 插件预览')
         root.geometry('1080x650')
         root.minsize(860, 500)
         root.configure(bg='#f2f6fa')
@@ -33,7 +34,7 @@ class Preview:
         style.configure('Treeview.Heading', background='#dfeaf1', padding=7)
         header = tk.Frame(root, bg='#12304a', padx=22, pady=16)
         header.pack(fill='x')
-        tk.Label(header, text='AtomFlow    /    M3', fg='#64e7c9', bg='#12304a',
+        tk.Label(header, text='AtomFlow    /    M4', fg='#64e7c9', bg='#12304a',
                  font=('Segoe UI', 16, 'bold')).pack(side='left')
         tk.Label(header, text='只读预览    ·    不提交计算    ·    不修改旧配置',
                  fg='white', bg='#12304a').pack(side='right')
@@ -53,6 +54,8 @@ class Preview:
         row = bar()
         for code, name in [('nodes','节点使用'),('jobs','账号任务'),('history','工作空间记录')]:
             button(row, name, lambda k=code: self.query(k))
+        self.cards = tk.BooleanVar(value=True)
+        ttk.Checkbutton(row,text='节点卡片',variable=self.cards,command=self.render).pack(side='left')
         self.direct = tk.BooleanVar()
         ttk.Checkbutton(row, text='强制 SSH 监控', variable=self.direct).pack(side='left')
         row = bar()
@@ -77,6 +80,15 @@ class Preview:
                                    command=getattr(self.tree, axis+'view'))
             scroll.grid(row=r, column=c, sticky='nsew')
             self.tree.configure(**{axis+'scrollcommand': scroll.set})
+        self.panel = tk.Frame(host)
+        self.panel.grid(row=0,column=0,rowspan=2,columnspan=2,sticky='nsew')
+        self.canvas = tk.Canvas(self.panel,bg='#f2f6fa',highlightthickness=0)
+        scroll = ttk.Scrollbar(self.panel, command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right',fill='y')
+        self.canvas.pack(fill='both',expand=True)
+        self.canvas.bind('<Configure>',lambda e:self.render())
+        self.canvas.bind('<MouseWheel>',lambda e:self.canvas.yview_scroll(-int(e.delta/120),'units'))
         self.tree.bind('<Double-1>', self.open_child)
         self.reload()
         root.after(120, self.poll)
@@ -90,7 +102,20 @@ class Preview:
         self.combo.set('')
         self.display((), [], '未连接 · 请选择服务器。已发出的只读查询可能仍在结束，结果将被丢弃。')
 
+    def render(self):
+        if self.node_rows and self.cards.get():
+            self.panel.grid()
+            self.panel.tkraise()
+            draw(self.canvas,self.node_rows,self.slurm)
+        else:
+            self.panel.grid_remove()
+            self.canvas.delete('all')
+
     def display(self, headings, rows, message):
+        self.node_rows = rows if headings[:2] == ('节点','状态') else []
+        self.slurm = 'GRES' in headings
+        self.render()
+        self.canvas.yview_moveto(0)
         self.current_dir = None
         self.tree.delete(*self.tree.get_children())
         self.tree['columns'] = tuple('c'+str(i) for i in range(len(headings)))
@@ -208,12 +233,20 @@ if __name__ == '__main__':
             app.combo.current(0)
             app.select()
             assert app.state.profile.id == 'srv-test'
+            app.display(('节点','状态'), [('node04','在线','1','20/100','60,1,2','25')], 'test')
+            root.update()
+            assert app.canvas.find_all()
             panel = Planner(root)
             for filename in ("run.in","model.xyz"):
                 (base / filename).touch()
             panel.use(base)
             panel.preview()
             assert "GPUMD" in panel.result.get()
+            from unittest.mock import patch
+            with patch.object(messagebox,"askokcancel",return_value=True):
+                panel.rehearse()
+                panel.rehearse()
+            assert panel.demo.executor.starts == 1
             panel.window.destroy()
             app.clear()
             root.update()
