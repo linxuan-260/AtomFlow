@@ -11,6 +11,7 @@ from observer.bridge import ReadSession, HERE
 from observer.catalog import profiles, binding, legacy, absolute
 from observer.view import View, table
 from planner import Planner
+from send_window import SendWindow
 from observer.meters import draw
 
 
@@ -23,7 +24,7 @@ class Preview:
         self.items = []
         self.connected = False
         self.busy = False
-        root.title('AtomFlow   /   M4 插件预览')
+        root.title('AtomFlow   /   M5 插件预览')
         root.geometry('1080x650')
         root.minsize(860, 500)
         root.configure(bg='#f2f6fa')
@@ -34,9 +35,9 @@ class Preview:
         style.configure('Treeview.Heading', background='#dfeaf1', padding=7)
         header = tk.Frame(root, bg='#12304a', padx=22, pady=16)
         header.pack(fill='x')
-        tk.Label(header, text='AtomFlow    /    M4', fg='#64e7c9', bg='#12304a',
+        tk.Label(header, text='AtomFlow    /    M5', fg='#64e7c9', bg='#12304a',
                  font=('Segoe UI', 16, 'bold')).pack(side='left')
-        tk.Label(header, text='只读预览    ·    不提交计算    ·    不修改旧配置',
+        tk.Label(header, text='开发预览 · 支持真实 SSH 提交',
                  fg='white', bg='#12304a').pack(side='right')
         def bar():
             row = tk.Frame(root, bg='#f2f6fa')
@@ -59,7 +60,8 @@ class Preview:
         self.direct = tk.BooleanVar()
         ttk.Checkbutton(row, text='强制 SSH 监控', variable=self.direct).pack(side='left')
         row = bar()
-        button(row, "本地任务预览", lambda: Planner(root))
+        button(row, "任务预览与提交", lambda: Planner(root,self.reader()))
+        button(row, "M5 记录", self.records)
         button(row, '读取目录', lambda: self.query('list'))
         button(row, '上一级', self.parent)
         self.path = tk.StringVar(value='/')
@@ -92,6 +94,19 @@ class Preview:
         self.tree.bind('<Double-1>', self.open_child)
         self.reload()
         root.after(120, self.poll)
+
+    def reader(self):
+        if self.state.profile:
+            return ReadSession(self.state.profile,self.home,self.install)
+
+    def records(self):
+        if not self.reader():
+            self.status.set('请先选择服务器')
+            return
+        try:
+            SendWindow(self.root,self.reader())
+        except (ValueError,OSError):
+            self.status.set('请检查凭据、指纹、个人工作空间和本地记录')
 
     def clear(self):
         self.state.switch(None)
@@ -250,7 +265,7 @@ if __name__ == '__main__':
             panel.window.destroy()
             app.clear()
             root.update()
-            assert all((HERE / f).is_file() for f in ('query.ps1','monitor.sh','scan.py','_hfssh.cs'))
+            assert all((HERE / f).is_file() for f in ('query.ps1','monitor.sh','scan.py','worker.py','_hfssh.cs'))
             root.destroy()
     else:
         home = Path(os.environ.get('HF_ASSISTANT_DIR') or Path.home() / '.hf_assistant')

@@ -68,5 +68,3 @@ def scan(root, uid, identifier):
     return dict(owner=uid, rows=rows, skipped=skipped)
 
 
-if __name__ == '__main__':
-    print(json.dumps(scan(*sys.argv[1:]), ensure_ascii=True))

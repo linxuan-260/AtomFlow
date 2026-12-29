@@ -73,7 +73,7 @@ class SqliteJournal:
         with self.db:
             self.db.execute("""UPDATE runs_v1 SET state=?, exit_code=?
                 WHERE request_id=? AND profile=? AND workspace=? AND task_id=?
-                AND state NOT IN ('completed','failed')""",
+                AND state NOT IN ('completed','failed','rejected')""",
                 (observation.state, observation.exit_code, run.request_id,
                  run.scope.profile, run.scope.workspace, run.task_id))
         return self.read(run.scope, run.request_id)[1]

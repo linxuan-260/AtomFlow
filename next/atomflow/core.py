@@ -88,7 +88,7 @@ class Observation:
     exit_code: int | None = None
 
     def __post_init__(self):
-        if self.state in ('running', 'unconfirmed'):
+        if self.state in ('running', 'unconfirmed', 'rejected'):
             valid = self.exit_code is None
         else:
             valid = type(self.exit_code) is int and self.state == (
@@ -98,7 +98,7 @@ class Observation:
 
     @property
     def terminal(self):
-        return self.state in ('completed', 'failed')
+        return self.state in ('completed', 'failed', 'rejected')
 
 
 UNKNOWN = Observation('unconfirmed')

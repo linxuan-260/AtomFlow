@@ -1,4 +1,4 @@
-# Windows PowerShell 5.1. Fixed read operations only. Secrets never cross stdout.
+# Windows PowerShell 5.1. Fixed workspace operations. Secrets never cross stdout.
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 function Read-Endpoint($end, $prefix) {
@@ -18,7 +18,7 @@ function Encode([string]$value) {
 }
 try {
     $request = [Console]::ReadLine() | ConvertFrom-Json
-    if ($request.op -notin @('list','monitor','ssh','history')) { throw 'Invalid operation' }
+    if ($request.op -notin @('list','monitor','ssh','history','dispatch')) { throw 'Invalid operation' }
     $credDir = $request.credDir
     $server = $request.endpoint
     $relay = $request.jump
@@ -42,11 +42,32 @@ try {
         }
         if ($raw.StartsWith('ERR|')) { throw 'SFTP error' }
     } else {
-        if ($request.op -eq 'history') {
+        if ($request.op -eq 'dispatch') {
+            $node = $request.node
+            if ($node -cnotmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$') { throw 'Invalid node' }
+            $job = $request.job
+            if ($job.key -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid ID' }
+            if ($job.action -eq 'launch') {
+                $local = $request.local
+                $remote = $job.workspace.root.TrimEnd('/') + '/AtomFlow/m5-' + $job.key + '/input.json'
+                if ($relay) {
+                    $ok = [HfSsh]::UploadJump($server.host,$server.port,$server.user,$secret,$server.fingerprint,$relay.host,$relay.port,$relay.user,$jumpSecret,$relay.fingerprint,$local,$remote,$false)
+                } else {
+                    $ok = [HfSsh]::Upload($server.host,$server.port,$server.user,$secret,$server.fingerprint,$local,$remote,$false)
+                }
+                if (!$ok) { throw 'Transfer failed' }
+            }
+            $payload = Encode ($job | ConvertTo-Json -Compress -Depth 5)
+            $body = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'scan.py')) + "`n" + [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'worker.py'))
+            $body += "`nprint('AF5|' + json.dumps(operate(json.loads(base64.b64decode('$payload')))))"
+            $run = "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ControlPath=none -o ConnectTimeout=8 $node bash -l -s"
+            $body = "python3 -I -B - <<'AF5_EOF'`n" + $body + "`nAF5_EOF`n"
+        } elseif ($request.op -eq 'history') {
             $w = $request.workspace
             $payload = Encode ($w | ConvertTo-Json -Compress)
             $pre = "import base64,json,sys;w=json.loads(base64.b64decode('$payload'));sys.argv=['scan',w['root'],w['uuid'],w['identifier']]"
             $body = $pre + "`n" + [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'scan.py'))
+            $body += "`nprint(json.dumps(scan(*sys.argv[1:]), ensure_ascii=True))"
             $run = 'python3 -I -B -'
         } else {
             $nodes = @($request.nodes)
@@ -58,6 +79,11 @@ try {
             $run = 'bash -s'
         }
         $command = 'echo ' + (Encode ($body -replace "`r`n","`n")) + ' | base64 -d | ' + $run
+        if ($request.op -eq 'dispatch') {
+            if ($job.action -ne 'status') {
+                $command = "bash -lc 'if command -v sbatch >/dev/null || command -v squeue >/dev/null; then exit 77; fi; " + $command + "'"
+            }
+        }
         if ($relay) {
             $raw = [HfSsh]::RunJump($server.host,$server.port,$server.user,$secret,$server.fingerprint,$relay.host,$relay.port,$relay.user,$jumpSecret,$relay.fingerprint,$command)
         } else {

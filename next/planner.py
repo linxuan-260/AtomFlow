@@ -2,13 +2,15 @@ import shlex
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, ttk, messagebox
+from send_window import SendWindow
 from rehearsal import Rehearsal
 from atomflow.core import TaskSpec
 from plugins import Recipe, builtins, candidates, inspect_folder, load, plan
 
 
 class Planner:
-    def __init__(self, parent):
+    def __init__(self, parent, reader=None):
+        self.reader = reader
         w = self.window = tk.Toplevel(parent)
         w.title('AtomFlow  /  本地任务预览')
         w.transient(parent)
@@ -46,10 +48,21 @@ class Planner:
         self.submit = ttk.Button(frame,text='模拟提交',command=self.rehearse,state='disabled')
         self.submit.grid(row=9,column=0)
         ttk.Label(frame,text='仅演练时读取整个本地文件夹（≤16 MiB），不连接服务器。').grid(row=9,column=1)
+        self.real = ttk.Button(frame,text='真实提交前检查…',command=self.remote_review,state='disabled')
+        self.real.grid(row=10,column=0,pady=8)
+        ttk.Label(frame,text='需先在主窗口选服务器。仅限允许直连的 SSH 集群。').grid(row=10,column=1)
         self.select(0)
+
+    def remote_review(self):
+        if self.spec and self.reader:
+            try:
+                SendWindow(self.window,self.reader,self.folder,self.spec,self.recipes[self.combo.current()].required)
+            except (OSError,ValueError):
+                self.result.set('需已保存的凭据、指纹和个人工作空间，请先在 Beta 4 核对。')
 
     def invalidate(self):
         self.spec = None
+        self.real.configure(state="disabled")
         self.submit.configure(state='disabled')
         self.result.set('')
 
@@ -133,5 +146,7 @@ class Planner:
         else:
             self.spec = spec
             self.submit.configure(state='normal')
+            if self.reader:
+                self.real.configure(state='normal')
             self.result.set(f'{r.id} · {spec.name} · CPU {spec.cpu} 核 · GPU {spec.gpu} 张\n'
                             f'{shlex.join(spec.argv)}\n基础检查通过，尚未验证服务器环境与输入内容。')

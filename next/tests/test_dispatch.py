@@ -1,0 +1,87 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from contextlib import closing
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from atomflow.core import TaskSpec, Session, PackageSnapshot, UNKNOWN
+from atomflow.adapters import SqliteJournal
+from dispatch import Dispatch, validate
+from observer.bridge import HERE
+
+
+class Direct(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.ws = dict(uuid='test-id',identifier='demo',root=str(self.root))
+        self.bound = dict(workspace=self.ws)
+        self.reader = SimpleNamespace(profile=SimpleNamespace(nodes=['demo']),
+                                      request=lambda op:self.bound)
+        self.remote = Dispatch(self.reader)
+        self.package = PackageSnapshot((('中文/a.txt',b'hello'),))
+        self.spec = TaskSpec('trial',('python3','-c',
+            "import time;print(open('中文/a.txt').read());time.sleep(0.3);raise SystemExit(7)"))
+        self.db = self.root/'history.db'
+
+    def test_sensitive(self):
+        for name in ('x/.ssh/key','test.key','a/cred.xml','.env','id_rsa'):
+            with self.assertRaises(ValueError):
+                validate(PackageSnapshot(((name,b'a'),)))
+
+    def test_pin_or_workspace_change(self):
+        self.bound = dict(workspace=dict(self.ws,uuid='other'))
+        with patch('dispatch.invoke') as mock, self.assertRaises(ValueError):
+            self.remote.call(SimpleNamespace(scope=self.remote.scope,target='demo'),'status')
+        mock.assert_not_called()
+
+    def test_target(self):
+        with patch('dispatch.invoke') as mock, self.assertRaises(ValueError):
+            self.remote.call(SimpleNamespace(scope=self.remote.scope,target='unlisted'),'status')
+        mock.assert_not_called()
+
+    def local(self,req):
+        job = req['job']
+        if job['action']=='launch':
+            dest = self.root/'AtomFlow'/('m5-'+job['key'])/'input.json'
+            with dest.open('xb') as f:
+                f.write(Path(req['local']).read_bytes())
+        script = '\n'.join((HERE/name).read_text(encoding='utf8') for name in ('scan.py','worker.py'))
+        script += "\nprint('AF5|' + json.dumps(operate("+repr(job)+")))"
+        return subprocess.check_output([sys.executable,'-I','-B','-'],input=script,text=True,
+                                       timeout=8,env=dict(os.environ,PATH='/usr/bin:/bin'))
+
+    @unittest.skipUnless(sys.platform.startswith('linux'),'Linux worker')
+    def test_restart(self):
+        meta = self.root/'AtomFlow/.atomflow'
+        meta.mkdir(parents=True)
+        (meta/'profile.json').write_text(json.dumps(dict(self.ws,schema='atomflow.workspace.v1')))
+        def lose(req):
+            raw = self.local(req)
+            if req['job']['action']=='launch':
+                raise TimeoutError()
+            return raw
+        with closing(SqliteJournal(self.db)) as db, patch('dispatch.invoke',lose):
+            s = Session(self.remote.scope,db,self.remote,time.monotonic)
+            intent = s.prepare('demo',self.spec,self.package)
+            self.assertEqual(s.confirm(intent,self.package),UNKNOWN)
+            s.close()
+        with closing(SqliteJournal(self.db)) as db, patch('dispatch.invoke',self.local):
+            s = Session(self.remote.scope,db,self.remote,time.monotonic)
+            [(run,_)] = s.history()
+            for _ in range(20):
+                obs = s.reconcile(run.request_id)
+                if obs.terminal:
+                    break
+                time.sleep(.1)
+            self.assertEqual(obs.exit_code,7)
+            folder = self.root/'AtomFlow'/('m5-'+run.task_id)
+            self.assertEqual((folder/'output.log').read_text().strip(),'hello')
+            self.assertEqual(len(list(folder.parent.glob('m5-*'))),1)

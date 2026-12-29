@@ -11,6 +11,21 @@ class Server(pm.ServerInterface):
   return pm.AUTH_SUCCESSFUL if (u,p)==('test','demo') else pm.AUTH_FAILED
  def check_channel_request(self,kind,chanid):
   return pm.OPEN_SUCCEEDED
+ def check_channel_exec_request(self,channel,command):
+  # Inspect framing only. Never execute the received shell command.
+  import base64
+  if b'StrictHostKeyChecking=yes' not in command or b'node04 bash -l -s' not in command:
+   return False
+  body=base64.b64decode(command.split(b'echo ')[1].split(b' ')[0])
+  if b'AF5_EOF' not in body or b'def operate(' not in body:
+   return False
+  def reply():
+   time.sleep(.1)
+   channel.sendall(b'AF5|{"ready":true}\n')
+   channel.send_exit_status(0)
+   channel.close()
+  threading.Thread(target=reply,daemon=True).start()
+  return True
 class Files(pm.SFTPServerInterface):
  def canonicalize(self,path):return '/home' if path=='.' else path
  def stat(self,path):
@@ -44,7 +59,7 @@ with TemporaryDirectory() as temp:
     install = base / 'Programs/AtomFlow'
     assembly = 'ssh/Posh-SSH/4.0.0/Assembly'
     shutil.copytree(root/'desktop/vendor'/assembly, install/'runtime'/assembly)
-    for source in [root/'_hfssh.cs', root/'webui/backend/ps/monitor.sh', bridge.HERE/'query.ps1']:
+    for source in [root/'_hfssh.cs', root/'webui/backend/ps/monitor.sh', bridge.HERE/'query.ps1',bridge.HERE/'worker.py',bridge.HERE/'scan.py']:
         shutil.copyfile(source, base/source.name)
     folder = base/'servers/srv-demo'
     folder.mkdir(parents=True)
@@ -58,6 +73,9 @@ with TemporaryDirectory() as temp:
     reader = bridge.ReadSession(bridge.profiles(base)[0],base,install)
     with patch.dict(os.environ,LOCALAPPDATA=temp), patch.multiple(bridge, PACKED=True,HERE=base):
         assert reader.query('list','/home')[0][:2] == ('D','目录')
+        req = reader.request('list','/')
+        req.update(op='dispatch',node='node04',job=dict(action='prepare',key='a'*32))
+        assert 'AF5|' in bridge.invoke(req)
         pin.write_text(':'.join(['00']*32))
         try:
             reader.query('list','/home')
