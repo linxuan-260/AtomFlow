@@ -1,0 +1,66 @@
+"""CI only. Temporary Windows credentials and an in-memory loopback SFTP server."""
+import paramiko as pm, threading, socket, sys, hashlib, os, subprocess, time, stat
+from unittest.mock import patch
+listener=socket.socket()
+listener.bind(('127.0.0.1',0))
+listener.listen()
+key=pm.RSAKey.generate(2048)
+connections=[]
+class Server(pm.ServerInterface):
+ def check_auth_password(self,u,p):
+  return pm.AUTH_SUCCESSFUL if (u,p)==('test','demo') else pm.AUTH_FAILED
+ def check_channel_request(self,kind,chanid):
+  return pm.OPEN_SUCCEEDED
+class Files(pm.SFTPServerInterface):
+ def canonicalize(self,path):return '/home' if path=='.' else path
+ def stat(self,path):
+  a=pm.SFTPAttributes()
+  a.st_mode=stat.S_IFDIR|0o755
+  a.st_size=0
+  a.st_atime=a.st_mtime=1700000000
+  return a
+ lstat=stat
+ def list_folder(self,path):
+  a=self.stat(path);a.filename='目录' if path=='/home' else 'run'
+  return [a]
+def serve():
+ while True:
+  c,_=listener.accept()
+  t=pm.Transport(c)
+  connections.append(t)
+  t.add_server_key(key)
+  t.set_subsystem_handler('sftp',pm.SFTPServer,Files)
+  t.start_server(server=Server())
+threading.Thread(target=serve,daemon=True).start()
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import json, shutil
+from observer import bridge
+
+root = Path(__file__).resolve().parents[1]
+with TemporaryDirectory() as temp:
+    base = Path(temp)
+    install = base / 'Programs/AtomFlow'
+    assembly = 'ssh/Posh-SSH/4.0.0/Assembly'
+    shutil.copytree(root/'desktop/vendor'/assembly, install/'runtime'/assembly)
+    for source in [root/'_hfssh.cs', root/'webui/backend/ps/monitor.sh', bridge.HERE/'query.ps1']:
+        shutil.copyfile(source, base/source.name)
+    folder = base/'servers/srv-demo'
+    folder.mkdir(parents=True)
+    profile = dict(id='srv-demo',host='127.0.0.1',user='test',port=listener.getsockname()[1],rememberPassword=True)
+    (base/'servers.json').write_text(json.dumps(dict(servers=[profile])))
+    pin = folder/'hostfingerprint.txt'
+    pin.write_text(hashlib.sha256(key.asbytes()).digest().hex(':').upper())
+    subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
+        "$ErrorActionPreference='Stop'; $s=ConvertTo-SecureString 'demo' -AsPlainText -Force; [PSCredential]::new('test',$s) | Export-Clixml -LiteralPath $env:DEMOFILE"],
+        env=dict(os.environ, DEMOFILE=str(folder/'cred.xml')), check=True)
+    reader = bridge.ReadSession(bridge.profiles(base)[0],base,install)
+    with patch.dict(os.environ,LOCALAPPDATA=temp), patch.multiple(bridge, PACKED=True,HERE=base):
+        assert reader.query('list','/home')[0][:2] == ('D','目录')
+        pin.write_text(':'.join(['00']*32))
+        try:
+            reader.query('list','/home')
+        except RuntimeError:
+            print('SFTP passed, mismatched pin rejected')
+        else:
+            raise AssertionError('wrong key accepted')
