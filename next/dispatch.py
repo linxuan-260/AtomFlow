@@ -78,3 +78,18 @@ class Dispatch:
 
     def result(self,run):
         raise NotImplementedError('通过远程目录查看 output.log')
+
+
+def confirm_once(session, journal, intent, package):
+    """Serialize duplicate checks until claim commits, before any network I/O."""
+    session.journal = journal
+    journal.db.execute('BEGIN IMMEDIATE')
+    try:
+        if any(r.digest == intent.digest and r.target == intent.target
+               and r.spec.argv == intent.spec.argv and not o.terminal
+               for r,o in session.history()):
+            return None
+        return session.confirm(intent,package)
+    finally:
+        if journal.db.in_transaction:
+            journal.db.rollback()

@@ -12,7 +12,7 @@ import unittest
 
 from atomflow.core import TaskSpec, Session, PackageSnapshot, UNKNOWN
 from atomflow.adapters import SqliteJournal
-from dispatch import Dispatch, validate
+from dispatch import Dispatch, validate, confirm_once
 from observer.bridge import HERE
 
 
@@ -30,6 +30,26 @@ class Direct(unittest.TestCase):
         self.spec = TaskSpec('trial',('python3','-c',
             "import time;print(open('中文/a.txt').read());time.sleep(0.3);raise SystemExit(7)"))
         self.db = self.root/'history.db'
+
+    def test_duplicate_across_sessions(self):
+        with closing(SqliteJournal(self.db)) as db, patch('dispatch.invoke',side_effect=[
+                'AF5|{"ready":true}', 'AF5|{"running":true}']) as mock:
+            for repeat in (False,True):
+                session = Session(self.remote.scope,db,self.remote,time.monotonic)
+                intent = session.prepare('demo',self.spec,self.package)
+                obs = confirm_once(session,db,intent,self.package)
+                self.assertEqual(obs is None,repeat)
+                self.assertFalse(db.db.in_transaction)
+            self.assertEqual(mock.call_count,2)
+
+    def test_failed_preflight(self):
+        with closing(SqliteJournal(self.db)) as db, patch('dispatch.invoke',side_effect=TimeoutError) as mock:
+            session = Session(self.remote.scope,db,self.remote,time.monotonic)
+            intent = session.prepare('demo',self.spec,self.package)
+            obs = confirm_once(session,db,intent,self.package)
+            self.assertEqual(obs.state,'rejected')
+            self.assertTrue(obs.terminal)
+            self.assertEqual(mock.call_count,1)
 
     def test_sensitive(self):
         for name in ('x/.ssh/key','test.key','a/cred.xml','.env','id_rsa'):

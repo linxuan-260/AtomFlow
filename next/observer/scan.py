@@ -66,5 +66,3 @@ def scan(root, uid, identifier):
                 except (ValueError, TypeError, OSError, IndexError, KeyError, RecursionError):
                     skipped += 1
     return dict(owner=uid, rows=rows, skipped=skipped)
-
-

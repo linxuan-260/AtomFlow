@@ -262,6 +262,18 @@ if __name__ == '__main__':
                 panel.rehearse()
                 panel.rehearse()
             assert panel.demo.executor.starts == 1
+            from types import SimpleNamespace
+            from atomflow.core import TaskSpec
+            inputs = base/'inputs'
+            inputs.mkdir()
+            (inputs/'main.py').write_text('raise AssertionError')
+            fake = SimpleNamespace(home=base,profile=app.state.profile,
+                                   request=lambda op:dict(workspace=dict(root='/demo',uuid='fixture')))
+            win = SendWindow(panel.window,fake,inputs,TaskSpec('test',('python','main.py')))
+            win.node.set('node04')
+            win.review()
+            assert win.intent.target == 'node04'
+            win.close()
             panel.window.destroy()
             app.clear()
             root.update()

@@ -7,7 +7,7 @@ from time import monotonic
 from contextlib import closing
 from atomflow.adapters import SqliteJournal, snapshot_folder
 from atomflow.core import Session
-from dispatch import Dispatch, validate
+from dispatch import Dispatch, validate, confirm_once
 
 LABEL = dict(rejected='未启动，请检查资源、调度器和连接',running='执行中',unconfirmed='状态未知，请核对，切勿重提',completed='前台退出 0',failed='前台失败')
 
@@ -53,15 +53,22 @@ class SendWindow:
 
     def close(self):
         if not self.busy:
+            parent = self.w.master
             self.w.destroy()
             if self.folder:
-                self.w.master.grab_set()
+                parent.grab_set()
 
     def history(self):
         with closing(SqliteJournal(self.db)) as db:
             session = Session(self.remote.scope,db,self.remote,monotonic)
             self.rows = list(reversed(session.history()))
-        self.text.bind('<Button-1>',lambda e:self.text.mark_set('insert',f'@{e.x},{e.y}'))
+        def select(event):
+            line = self.text.index(f'@{event.x},{event.y}').split('.')[0]
+            self.text.mark_set('insert',line+'.0')
+            self.text.tag_remove('sel','1.0','end')
+            self.text.tag_add('sel',line+'.0',line+'.end')
+            return 'break'
+        self.text.bind('<Button-1>',select)
         self.show('\n'.join(f'{run.target}  {run.spec.name}  {LABEL[o.state]}  {o.exit_code if o.exit_code is not None else ""}  m5-{run.task_id}'
                             for run,o in self.rows))
         self.status.set('点击记录后查询。仅跟踪前台进程，脚本应等待后台计算结束。')
@@ -111,14 +118,11 @@ class SendWindow:
                         obs = Session(self.remote.scope,db,self.remote,monotonic).reconcile(key)
                         msg = LABEL[obs.state]
                     else:
-                        self.session.journal = db
                         package = snapshot_folder(self.folder)
-                        db.db.execute('BEGIN IMMEDIATE')
-                        if any(r.digest==self.intent.digest and r.target==self.intent.target
-                               and r.spec.argv==self.spec.argv and not o.terminal for r,o in self.session.history()):
+                        obs = confirm_once(self.session,db,self.intent,package)
+                        if obs is None:
                             msg = '已有相同任务执行中或状态未知，已阻止重复提交。'
                         else:
-                            obs = self.session.confirm(self.intent,package)
                             msg = '提交返回 · '+LABEL[obs.state]+' · m5-'+db.read(self.remote.scope,self.intent.request_id)[0].task_id
             except Exception:
                 msg = '未确认。请查看 M5 记录及远程目录，勿直接重试。'

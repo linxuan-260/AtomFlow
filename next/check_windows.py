@@ -26,9 +26,20 @@ class Server(pm.ServerInterface):
    channel.close()
   threading.Thread(target=reply,daemon=True).start()
   return True
+received = {}
+class Sink(pm.SFTPHandle):
+ def write(self,offset,data):
+  received[offset] = bytes(data)
+  return pm.SFTP_OK
 class Files(pm.SFTPServerInterface):
+ def open(self,path,flags,attr):
+  if path != '/demo/AtomFlow/m5-'+'a'*32+'/input.json' or received:
+   return pm.SFTP_PERMISSION_DENIED
+  return Sink(flags)
  def canonicalize(self,path):return '/home' if path=='.' else path
  def stat(self,path):
+  if path.endswith('/input.json') and not received:
+   return pm.SFTP_NO_SUCH_FILE
   a=pm.SFTPAttributes()
   a.st_mode=stat.S_IFDIR|0o755
   a.st_size=0
@@ -76,6 +87,18 @@ with TemporaryDirectory() as temp:
         req = reader.request('list','/')
         req.update(op='dispatch',node='node04',job=dict(action='prepare',key='a'*32))
         assert 'AF5|' in bridge.invoke(req)
+        data = base/'input.json'
+        data.write_bytes(b'{"demo":true}')
+        req.update(local=str(data))
+        req['job'].update(action='launch',workspace=dict(root='/demo'))
+        assert 'AF5|' in bridge.invoke(req)
+        assert received == {0:data.read_bytes()}
+        try:
+            bridge.invoke(req)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError('overwrote transfer')
         pin.write_text(':'.join(['00']*32))
         try:
             reader.query('list','/home')
