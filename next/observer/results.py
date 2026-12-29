@@ -1,4 +1,8 @@
 """Read-only M6 actions appended to the isolated Linux worker."""
+import os
+import shutil
+import stat
+import subprocess
 
 
 def sample(fd, name, tail=True):
@@ -51,3 +55,25 @@ def listing(fd, prefix='', depth=0, items=None):
         else:
             items.append([path,'skip',0])
     return {'items':items}
+
+
+def gpu_report():
+    """Only inspect driver output, PATH and library locations. No CUDA workload."""
+    def query(argv):
+        try:
+            return subprocess.check_output(argv,stderr=subprocess.DEVNULL,timeout=5).decode(
+                'utf8','replace').strip()[:1048576]
+        except (OSError,subprocess.SubprocessError):
+            return ''
+    cards = query(['nvidia-smi','--query-gpu=name,driver_version,utilization.gpu,memory.used,memory.total',
+                   '--format=csv,noheader'])
+    cache = query(['ldconfig','-p']) if shutil.which('ldconfig') else ''
+    paths = [p for p in os.getenv('LD_LIBRARY_PATH','').split(':') if p.startswith('/')]
+    libs = []
+    for p in paths:
+        f = os.path.join(p,'libcusolver.so.10')
+        if os.path.isfile(f) and os.access(f,os.R_OK):
+            libs.append(f)
+    libs.extend(line.split('=>')[-1].strip() for line in cache.splitlines()
+                if line.strip().startswith('libcusolver.so.10 '))
+    return dict(cards=cards[:8192],libs=libs,programs={k:shutil.which(k) for k in ('gpumd','nep','vasp_std')})

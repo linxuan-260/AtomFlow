@@ -70,7 +70,7 @@ try {
             }
             $payload = Encode ($job | ConvertTo-Json -Compress -Depth 5)
             $body = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'scan.py')) + "`n" + [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'worker.py'))
-            if ($job.action -in @('files','details')) {
+            if ($job.action -in @('files','details','gpu')) {
                 $body += "`n" + [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'results.py'))
             }
             $body += "`nprint('AF5|' + json.dumps(operate(json.loads(base64.b64decode('$payload')))))"

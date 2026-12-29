@@ -101,6 +101,8 @@ def operate(req):
             os.mkdir(name,0o700,dir_fd=parent)
             return {'ready':True}
         fd = descend(parent,name)
+        if action == 'gpu':
+            return gpu_report()
         if action == 'details':
             return details(fd)
         if action == 'files':

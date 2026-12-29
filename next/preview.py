@@ -277,6 +277,21 @@ if __name__ == '__main__':
             win.close()
             center = Center(root,fake)
             root.update()
+            from atomflow.adapters import SqliteJournal
+            from atomflow.core import RunRecord, Observation
+            db = SqliteJournal(center.db)
+            db.claim(RunRecord(center.remote.scope,'request','a'*32,'node04',win.spec,'test'))
+            db.close()
+            center.load()
+            center.tasks.selection_set('request')
+            center.change()
+            center.queue.put(('details','request',({'log':'example','signals':{'run.in':'run 200'}},
+                                                   Observation('running'))))
+            center.poll()
+            assert center.log.get('1.0','end').strip() == 'example'
+            center.queue.put(('files','request',[['work','D',0]]))
+            center.poll()
+            assert center.files.get_children()
             center.close()
             panel.window.destroy()
             app.clear()

@@ -1,7 +1,7 @@
 """Task centre. A single user-selected job drives all network reads."""
 from contextlib import closing
 from queue import Queue, Empty
-from threading import Thread
+from threading import Thread, Event
 from time import monotonic
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
@@ -23,6 +23,7 @@ class Center:
         self.db = reader.home/'m5-runs.sqlite'
         self.queue = Queue()
         self.busy = False
+        self.cancel = Event()
         self.next_poll = None
         self.active = None
         self.items = []
@@ -61,6 +62,7 @@ class Center:
         self.auto = tk.BooleanVar()
         ttk.Button(row,text='刷新状态与日志',command=self.refresh).pack(side='left')
         ttk.Checkbutton(row,text='每 15 秒跟踪',variable=self.auto,command=self.follow).pack(side='left',padx=10)
+        ttk.Button(row,text='节点 GPU 环境',command=self.gpu).pack(side='right')
         self.metric = tk.StringVar(w)
         ttk.Label(row,textvariable=self.metric,foreground='#006353').pack(side='left')
         self.tabs = ttk.Notebook(w)
@@ -75,6 +77,8 @@ class Center:
         for name,fn in [('刷新文件清单',self.listing),('下载选中文件或目录',self.save),
                         ('下载整个任务',lambda:self.save(True))]:
             ttk.Button(tools,text=name,command=fn).pack(side='left',padx=4)
+        self.cancel_button = ttk.Button(tools,text='当前文件后停止',state='disabled',command=self.cancel.set)
+        self.cancel_button.pack(side='right')
         self.files = tree(files,('相对路径','类型','字节'),(580,100,120))
         self.status = tk.StringVar(w)
         ttk.Label(w,textvariable=self.status,wraplength=810).pack(anchor='w',padx=16,pady=10)
@@ -145,6 +149,9 @@ class Center:
             return result,obs
         self.start('details',fetch)
 
+    def gpu(self):
+        self.start('gpu',lambda run:self.remote.call(run,'gpu'))
+
     def listing(self):
         self.start('files',lambda run:self.remote.call(run,'files')['items'])
 
@@ -167,8 +174,15 @@ class Center:
         if parent and messagebox.askyesno('确认下载',
             f'{choice or "整个任务（含上传的输入）"}\n共 {len(batch)} 项，{sum(x[2] for x in batch):,} 字节。\n'
             '将保留目录结构，跳过链接和特殊文件。请确保有权保存这些数据。',parent=self.w):
-            self.start('save',lambda run:download(self.remote,run,items,choice,parent,
-                       lambda msg:self.queue.put(('notice',run.request_id,msg))))
+            self.cancel.clear()
+            self.cancel_button.configure(state='normal')
+            def transfer(run):
+                def notify(msg):
+                    if self.cancel.is_set():
+                        raise ValueError('下载已取消，本次未完整的下载目录已清理')
+                    self.queue.put(('notice',run.request_id,msg))
+                return download(self.remote,run,items,choice,parent,notify)
+            self.start('save',transfer)
 
     def start(self,kind,fn):
         if self.busy:
@@ -205,6 +219,7 @@ class Center:
             return
         self.busy = False
         self.filter.configure(state='readonly')
+        self.cancel_button.configure(state='disabled')
         if kind=='save':
             self.status.set('已下载至 '+str(data))
             return
@@ -215,7 +230,15 @@ class Center:
             self.stop()
             self.status.set(data)
             return
-        if kind=='details':
+        if kind=='gpu':
+            report = ['设备、驱动、使用率、已用及总显存',data['cards'] or '未获取到 nvidia-smi 输出',
+                      '', '登录环境中的 libcusolver.so.10', *list(data['libs'] or ['未在库路径或缓存中发现']),
+                      '', '登录环境 PATH']
+            report.extend(name+'  '+(path or '未找到') for name,path in data['programs'].items())
+            report.append('仅检查路径与驱动输出，未验证二进制兼容性，也未启动计算。')
+            self.status.set('已读取节点环境')
+            messagebox.showinfo(self.runs[key].target+' · GPU 环境','\n'.join(report),parent=self.w)
+        elif kind=='details':
             info,obs = data
             self.load()
             if key!=self.active:

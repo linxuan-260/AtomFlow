@@ -58,3 +58,15 @@ class Download(TestCase):
             with self.assertRaises(ValueError):
                 download(*self.args,'',self.parent,lambda msg:None)
             self.assertEqual(list(self.parent.iterdir()),[d])
+
+
+class GpuCheck(TestCase):
+    def test_login_paths(self):
+        import os
+        from observer import results
+        with TemporaryDirectory() as tmp:
+            lib = Path(tmp)/'libcusolver.so.10'
+            lib.touch()
+            with patch.dict(os.environ,LD_LIBRARY_PATH=tmp), patch(
+                    'subprocess.check_output',return_value=b'GPU, driver, 2%, 10 MiB, 200 MiB'):
+                self.assertEqual(results.gpu_report()['libs'],[str(lib)])
