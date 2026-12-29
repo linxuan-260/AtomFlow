@@ -1,0 +1,1 @@
+{"version":1,"id":"VASP","required":["INCAR","POSCAR","POTCAR"],"argv":["vasp_std"],"cpu":1,"gpu":0,"note":"串行示例。并行运行需按集群修改 MPI 命令。没有 KPOINTS 时核对 KSPACING。POTCAR 仅本地检查文件名。"}

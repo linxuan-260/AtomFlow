@@ -10,6 +10,7 @@ from tkinter import ttk, filedialog, messagebox
 from observer.bridge import ReadSession, HERE
 from observer.catalog import profiles, binding, legacy, absolute
 from observer.view import View, table
+from planner import Planner
 
 
 class Preview:
@@ -21,7 +22,7 @@ class Preview:
         self.items = []
         self.connected = False
         self.busy = False
-        root.title('AtomFlow   /   M2 只读预览')
+        root.title('AtomFlow   /   M3 插件预览')
         root.geometry('1080x650')
         root.minsize(860, 500)
         root.configure(bg='#f2f6fa')
@@ -32,7 +33,7 @@ class Preview:
         style.configure('Treeview.Heading', background='#dfeaf1', padding=7)
         header = tk.Frame(root, bg='#12304a', padx=22, pady=16)
         header.pack(fill='x')
-        tk.Label(header, text='AtomFlow    /    M2', fg='#64e7c9', bg='#12304a',
+        tk.Label(header, text='AtomFlow    /    M3', fg='#64e7c9', bg='#12304a',
                  font=('Segoe UI', 16, 'bold')).pack(side='left')
         tk.Label(header, text='只读预览    ·    不提交计算    ·    不修改旧配置',
                  fg='white', bg='#12304a').pack(side='right')
@@ -55,6 +56,7 @@ class Preview:
         self.direct = tk.BooleanVar()
         ttk.Checkbutton(row, text='强制 SSH 监控', variable=self.direct).pack(side='left')
         row = bar()
+        button(row, "本地任务预览", lambda: Planner(root))
         button(row, '读取目录', lambda: self.query('list'))
         button(row, '上一级', self.parent)
         self.path = tk.StringVar(value='/')
@@ -206,6 +208,13 @@ if __name__ == '__main__':
             app.combo.current(0)
             app.select()
             assert app.state.profile.id == 'srv-test'
+            panel = Planner(root)
+            for filename in ("run.in","model.xyz"):
+                (base / filename).touch()
+            panel.use(base)
+            panel.preview()
+            assert "GPUMD" in panel.result.get()
+            panel.window.destroy()
             app.clear()
             root.update()
             assert all((HERE / f).is_file() for f in ('query.ps1','monitor.sh','scan.py','_hfssh.cs'))
