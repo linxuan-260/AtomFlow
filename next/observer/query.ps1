@@ -18,7 +18,7 @@ function Encode([string]$value) {
 }
 try {
     $request = [Console]::ReadLine() | ConvertFrom-Json
-    if ($request.op -notin @('list','monitor','ssh','history','dispatch')) { throw 'Invalid operation' }
+    if ($request.op -notin @('list','monitor','ssh','history','dispatch','download')) { throw 'Invalid operation' }
     $credDir = $request.credDir
     $server = $request.endpoint
     $relay = $request.jump
@@ -34,7 +34,18 @@ try {
     [void][Reflection.Assembly]::LoadFrom($dll)
     $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\netstandard.dll"
     Add-Type -Path (Join-Path $PSScriptRoot '_hfssh.cs') -ReferencedAssemblies @($dll,$net)
-    if ($request.op -eq 'list') {
+    if ($request.op -eq 'download') {
+        if ($request.key -cnotmatch '^[a-f0-9]{32}$' -or $request.relative -match '(^/|\\|(^|/)\.\.(/|$))') { throw 'Invalid download' }
+        $remote = $request.workspace.root.TrimEnd('/') + '/AtomFlow/m5-' + $request.key + '/' + $request.relative
+        if ([IO.File]::Exists($request.local)) { throw 'Local conflict' }
+        if ($relay) {
+            $ok = [HfSsh]::DownloadJump($server.host,$server.port,$server.user,$secret,$server.fingerprint,$relay.host,$relay.port,$relay.user,$jumpSecret,$relay.fingerprint,$remote,$request.local)
+        } else {
+            $ok = [HfSsh]::Download($server.host,$server.port,$server.user,$secret,$server.fingerprint,$remote,$request.local)
+        }
+        if (!$ok) { throw 'Download failed' }
+        $raw = 'downloaded'
+    } elseif ($request.op -eq 'list') {
         if ($relay) {
             $raw = [HfSsh]::ListFilesJump($server.host,$server.port,$server.user,$secret,$server.fingerprint,$relay.host,$relay.port,$relay.user,$jumpSecret,$relay.fingerprint,$request.path)
         } else {
@@ -59,6 +70,9 @@ try {
             }
             $payload = Encode ($job | ConvertTo-Json -Compress -Depth 5)
             $body = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'scan.py')) + "`n" + [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'worker.py'))
+            if ($job.action -in @('files','details')) {
+                $body += "`n" + [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'results.py'))
+            }
             $body += "`nprint('AF5|' + json.dumps(operate(json.loads(base64.b64decode('$payload')))))"
             $run = "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o ControlPath=none -o ConnectTimeout=8 $node bash -l -s"
             $body = "python3 -I -B - <<'AF5_EOF'`n" + $body + "`nAF5_EOF`n"
@@ -80,7 +94,7 @@ try {
         }
         $command = 'echo ' + (Encode ($body -replace "`r`n","`n")) + ' | base64 -d | ' + $run
         if ($request.op -eq 'dispatch') {
-            if ($job.action -ne 'status') {
+            if ($job.action -in @('prepare','launch')) {
                 $command = "bash -lc 'if command -v sbatch >/dev/null || command -v squeue >/dev/null; then exit 77; fi; " + $command + "'"
             }
         }

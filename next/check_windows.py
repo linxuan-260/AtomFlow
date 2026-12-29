@@ -33,6 +33,11 @@ class Sink(pm.SFTPHandle):
   return pm.SFTP_OK
 class Files(pm.SFTPServerInterface):
  def open(self,path,flags,attr):
+  if path.endswith('/结果.txt'):
+   import io
+   file = pm.SFTPHandle(flags)
+   file.readfile = io.BytesIO(b'output')
+   return file
   if path != '/demo/AtomFlow/m5-'+'a'*32+'/input.json' or received:
    return pm.SFTP_PERMISSION_DENIED
   return Sink(flags)
@@ -43,6 +48,9 @@ class Files(pm.SFTPServerInterface):
   a=pm.SFTPAttributes()
   a.st_mode=stat.S_IFDIR|0o755
   a.st_size=0
+  if path.endswith('/结果.txt'):
+   a.st_mode=stat.S_IFREG|0o644
+   a.st_size=6
   a.st_atime=a.st_mtime=1700000000
   return a
  lstat=stat
@@ -99,6 +107,17 @@ with TemporaryDirectory() as temp:
             pass
         else:
             raise AssertionError('overwrote transfer')
+        target = base/'output.txt'
+        request = dict(req,op='download',workspace={'root':'/demo'},relative='work/结果.txt',
+                       key='a'*32,local=str(target))
+        assert bridge.invoke(request)=='downloaded'
+        assert target.read_bytes()==b'output'
+        try:
+            bridge.invoke(request)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError('overwrote local result')
         pin.write_text(':'.join(['00']*32))
         try:
             reader.query('list','/home')

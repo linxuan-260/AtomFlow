@@ -73,7 +73,7 @@ class Direct(unittest.TestCase):
             dest = self.root/'AtomFlow'/('m5-'+job['key'])/'input.json'
             with dest.open('xb') as f:
                 f.write(Path(req['local']).read_bytes())
-        script = '\n'.join((HERE/name).read_text(encoding='utf8') for name in ('scan.py','worker.py'))
+        script = '\n'.join((HERE/name).read_text(encoding='utf8') for name in ('scan.py','worker.py','results.py'))
         script += "\nprint('AF5|' + json.dumps(operate("+repr(job)+")))"
         return subprocess.check_output([sys.executable,'-I','-B','-'],input=script,text=True,
                                        timeout=8,env=dict(os.environ,PATH='/usr/bin:/bin'))
@@ -105,3 +105,8 @@ class Direct(unittest.TestCase):
             folder = self.root/'AtomFlow'/('m5-'+run.task_id)
             self.assertEqual((folder/'output.log').read_text().strip(),'hello')
             self.assertEqual(len(list(folder.parent.glob('m5-*'))),1)
+            (folder/'link').symlink_to(self.root)
+            self.assertEqual(self.remote.call(run,'details')['log'].strip(),'hello')
+            listing = self.remote.call(run,'files')['items']
+            self.assertIn(['work/中文/a.txt','F',5],listing)
+            self.assertIn(['link','skip',0],listing)

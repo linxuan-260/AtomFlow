@@ -91,7 +91,7 @@ def invoke(request):
            if not k.upper().startswith("HF_") and k.upper() != "PSMODULEPATH"}
     try:
         result = subprocess.run(args, input=(json.dumps(request) + '\n').encode('ascii'),
-                                capture_output=True, timeout=65, env=env, creationflags=subprocess.CREATE_NO_WINDOW)
+                                capture_output=True, timeout=1800 if request['op']=='download' else 65, env=env, creationflags=subprocess.CREATE_NO_WINDOW)
     except subprocess.TimeoutExpired:
         raise RuntimeError('读取超时，没有提交任务') from None
     if result.returncode or not result.stdout.startswith(b'M2|'):
