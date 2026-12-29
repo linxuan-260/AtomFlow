@@ -87,6 +87,8 @@ def execute(action,b):
                 raise ValueError()
             if b['node'] not in remote.reader.profile.nodes:
                 raise ValueError()
+            if type(b['cpu']) is not int or type(b['gpu']) is not int:
+                raise ValueError()
             spec = plan(r,dict(snap.files),
                         b['name'],b['command'],b['cpu'],b['gpu'])
             intent = session.prepare(b['node'],spec,snap)

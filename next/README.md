@@ -1,6 +1,6 @@
 # AtomFlow · 独立核心与插件预览
 
-M0 至 M6 的独立实验目录。Beta 4 的程序、安装包、用户数据和发布工作流均未接入此目录。Python 3.11 及以上，仅标准库。在仓库根目录执行以下命令。
+M7 将核心接入桌面主界面，使用 Python 3.11，开发前安装 desktop/requirements-desktop.txt。Windows 打包运行 desktop/build_m7.ps1，生成 desktop/dist/AtomFlow-M7。
 
 ```sh
 cd next
@@ -33,3 +33,5 @@ python -B -m unittest discover -s tests -v
 [M5 SSH 直连任务及恢复说明](M5.md)
 
 [M6 任务中心和结果验收](M6.md)
+
+[M7 独立桌面预览](M7.md)

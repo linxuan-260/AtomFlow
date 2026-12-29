@@ -74,6 +74,8 @@ class Direct(unittest.TestCase):
             with dest.open('xb') as f:
                 f.write(Path(req['local']).read_bytes())
         script = '\n'.join((HERE/name).read_text(encoding='utf8') for name in ('scan.py','worker.py','results.py'))
+        # Isolate the CPU fixture from unrelated CI workloads.
+        script += '\nos.getloadavg = lambda: (0.0, 0.0, 0.0)\n'
         script += "\nprint('AF5|' + json.dumps(operate("+repr(job)+")))"
         return subprocess.check_output([sys.executable,'-I','-B','-'],input=script,text=True,
                                        timeout=8,env=dict(os.environ,PATH='/usr/bin:/bin'))

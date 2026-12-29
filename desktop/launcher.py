@@ -49,7 +49,7 @@ FROZEN = bool(getattr(sys, 'frozen', False))
 HERE = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
 MEI = Path(getattr(sys, '_MEIPASS', '')) if FROZEN else None
 
-USER_DIR = Path(os.environ.get('USERPROFILE', str(Path.home()))) / '.hf_assistant'
+USER_DIR = Path(os.environ.get('HF_ASSISTANT_DIR') or (Path(os.environ.get('USERPROFILE', str(Path.home()))) / '.hf_assistant'))
 DATA_DIR = USER_DIR / 'webui-m7'
 STATE_FILE = USER_DIR / 'desktop_m7.json'
 LOG_DIR = DATA_DIR / 'logs'

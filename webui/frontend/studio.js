@@ -103,10 +103,10 @@ window.AtomStudio = {
       const token=this.approval.token
       try{
         const d=await this.call('submit',{token,confirm:true,files:await this.contents()})
-        this.rows=d.rows;this.planning=false;this.files=[];this.clear();this.filter='';this.query=''
+        this.rows=d.rows;this.planning=false;this.name='';this.node='';this.files=[];this.clear();this.filter='';this.query=''
         if(d.state==='unconfirmed'||d.state==='rejected')this.error=this.statuses[d.state]+'，请核对记录，勿直接重提'
         else ElementPlus.ElMessage.success('提交返回 · '+this.statuses[d.state])
-      }finally{this.approval=null}
+      }catch(e){throw Error('请先核对任务记录，勿重复提交。'+e.message)}finally{this.approval=null}
     })}
   },
   template:`
@@ -118,7 +118,7 @@ window.AtomStudio = {
   </div>
   <div class="card">
     <div class="card-head"><span class="title">{{workspace||'个人工作空间'}}</span>
-      <span class="hint">M5 / M6 及新版任务</span><span class="spacer"></span>
+      <span class="hint">本机插件任务</span><span class="spacer"></span>
       <el-button size="small" @click="$emit('open-page','packages')">GitHub 计算包</el-button>
       <el-button size="small" type="primary" :disabled="!!busy||!scope||mock" @click="planning=true;follow=false;arm()">＋ 新建插件任务</el-button>
     </div>

@@ -21,28 +21,10 @@ jobs:
       - run: python check_windows.py
         working-directory: next
       - run: node --test tests/submission_feedback.test.js
-      - run: python desktop/collect_notices.py
-      - run: python -m PyInstaller --noconfirm --clean --distpath desktop/dist --workpath desktop/build desktop/AtomFlow.spec
-      - name: Assemble independent portable app and test with a fresh account directory
-        run: |
-          $dest = Resolve-Path 'desktop/dist/AtomFlow-M7'
-          Copy-Item hf.ps1,hf.cmd,_hfssh.cs,config.example.json,LICENSE,THIRD_PARTY_NOTICES.md,licenses,next/M7.md -Destination $dest -Recurse
-          Copy-Item config.example.json "$dest/config.json"
-          '2.0.0-preview.7' | Set-Content "$dest/VERSION" -Encoding ascii
-          New-Item "$dest/runtime","$dest/webui/backend/ps" -ItemType Directory -Force
-          Copy-Item -Recurse desktop/vendor/ssh "$dest/runtime/ssh"
-          Copy-Item webui/backend/ps/gpu_env.sh "$dest/webui/backend/ps"
-          $env:HF_WEB_MOCK = '1'
-          $env:HF_ASSISTANT_DIR = "$env:RUNNER_TEMP/m7-smoke"
-          $test = Start-Process "$dest/AtomFlow-M7.exe" -ArgumentList '--self-test' -PassThru -Wait
-          if ($test.ExitCode -ne 0) {
-            Get-Content "$env:USERPROFILE/.hf_assistant/webui-m7/logs/desktop.log" -Tail 24
-            throw 'Desktop self-test failed'
-          }
-          Compress-Archive -Path $dest -DestinationPath desktop/dist/AtomFlow-M7.zip
+      - run: ./desktop/build_m7.ps1
       - uses: actions/upload-artifact@v6
         with:
           name: AtomFlow-M7
-          path: desktop/dist/AtomFlow-M7.zip
-          compression-level: 0
+          path: desktop/dist/AtomFlow-M7/
+          include-hidden-files: true
           if-no-files-found: error
