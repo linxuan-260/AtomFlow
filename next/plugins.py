@@ -26,6 +26,10 @@ def load(path):
         raise ValueError('需要普通 JSON 文件')
     with path.open('rb') as stream:
         raw = stream.read(16385)
+    return parse_recipe(raw)
+
+
+def parse_recipe(raw):
     if len(raw) > 16384:
         raise ValueError('插件超过 16 KiB')
     d = json.loads(raw.decode('utf-8-sig'))
@@ -58,7 +62,7 @@ def candidates(names, recipes):
 
 
 def plan(recipe, names, name, command, cpu, gpu):
-    missing = [f for f in recipe.required if f not in names]
+    missing = [f for f in (recipe.required if recipe else ()) if f not in names]
     if missing:
         raise ValueError('缺少普通文件：' + '、'.join(missing))
     if not name.strip() or not name.isprintable() or not command.isprintable():

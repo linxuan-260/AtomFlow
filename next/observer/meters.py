@@ -1,5 +1,4 @@
 """Keep scheduler allocations distinct from measured device utilization."""
-import tkinter as tk
 from parsers import parse_monitor
 
 

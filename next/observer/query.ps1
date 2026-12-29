@@ -25,7 +25,7 @@ try {
     $secret = Read-Endpoint $server ''
     if ($relay) { $jumpSecret = Read-Endpoint $relay 'jump_' }
 
-    $assembly = Join-Path $env:LOCALAPPDATA "Programs/AtomFlow/runtime/ssh/Posh-SSH/4.0.0/Assembly"
+    $assembly = Join-Path $env:ATOMFLOW_RUNTIME "runtime/ssh/Posh-SSH/4.0.0/Assembly"
     $dll = Join-Path $assembly 'Renci.SshNet.dll'
     foreach ($name in @('BouncyCastle.Cryptography.dll','System.Memory.dll','System.Buffers.dll','System.Runtime.CompilerServices.Unsafe.dll','System.Numerics.Vectors.dll','Microsoft.Bcl.AsyncInterfaces.dll','System.Threading.Tasks.Extensions.dll','System.Formats.Asn1.dll','Microsoft.Extensions.DependencyInjection.Abstractions.dll','Microsoft.Extensions.Logging.Abstractions.dll')) {
         $lib = Join-Path $assembly $name

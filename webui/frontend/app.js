@@ -62,7 +62,8 @@
           { key: 'monitor', glyph: '◫', label: '精简监控', title: '精简监控', sub: '集群与账号 · 只读' },
           { key: 'nodes', glyph: '▤', label: '超算节点', title: '超算节点', sub: '计算节点资源与进程' },
           { key: 'gpu', glyph: '◈', label: 'GPU 监控', title: 'GPU 监控', sub: 'GPU 利用率 · 显存 · 进程' },
-          { key: 'tasks', glyph: '▷', label: '计算任务', title: '计算任务', sub: '进度与 ETA 由真实日志计算' },
+          { key: 'studio', glyph: '◇', label: '任务中心', title: '任务中心', sub: '插件任务 · 日志与结果' },
+          { key: 'tasks', glyph: '▷', label: '工作空间任务', title: '工作空间任务', sub: '进度与 ETA 由真实日志计算' },
           { key: 'packages', glyph: '□', label: '任务/计算包', title: '通用计算任务管理', sub: '本地上传 · 模板 · atomflow.json · 标准计算包（GitHub 可选）' },
           { key: 'results', glyph: '⇩', label: '计算结果', title: '计算结果', sub: '本地报告归档与拉取' },
           { key: 'history', glyph: '◷', label: '历史记录', title: '历史记录', sub: '历次任务与结果归档' },
@@ -1151,6 +1152,7 @@
         try {
           this.loading = true;
           if (p === 'overview') { await this.loadOverview(force, id); }
+          else if (p === 'studio' && force && this.$refs.studio) { await this.$refs.studio.reload(); }
           else if (p === 'monitor') {
             const snapshot = await api('/api/monitor?mode=' + this.monitorMode);
             if (epoch === this.sessionEpoch && this.page === p) {
@@ -2087,7 +2089,8 @@
       <h1>{{ pageTitle }}</h1><span class="sub">{{ pageSub }}</span>
       <div class="topbar-right">
         <span v-if="isMock" class="top-pill mock">模拟模式</span>
-        <span class="top-pill"><span class="live-dot" :class="{off: !autoRefresh}"></span>自动刷新 {{ page === 'monitor' ? 30 : refreshSec }}s</span>
+        <span v-if="page==='studio'" class="top-pill">插件工作区</span>
+        <span v-else class="top-pill"><span class="live-dot" :class="{off: !autoRefresh}"></span>自动刷新 {{ page === 'monitor' ? 30 : refreshSec }}s</span>
         <span>更新于 {{ lastUpdateText }}</span>
         <el-button v-if="!liteActive" size="small" :disabled="sftp.busy || isOffline" @click="manageRemote('open')">远程文件</el-button>
         <el-button size="small" title="手动刷新" :loading="loading" @click="manualRefresh()">{{ loading ? '刷新中…' : '⟳ 刷新' }}</el-button>
@@ -2156,8 +2159,14 @@
           </div>
         </template>
 
+        <atom-studio v-if="page === 'studio'" ref="studio" :key="sessionEpoch + ':' + (activeWorkspace?.uuid || '')" :profile="activeProfile?.id" :mock="isMock" @open-page="go"></atom-studio>
         <!-- ================= 总览 ================= -->
         <template v-if="page === 'overview'">
+          <div class="af-actions">
+            <button @click="go('studio')"><b>◇　任务中心</b><span>插件提交 · 日志 · 下载</span></button>
+            <button @click="go('packages')"><b>□　计算包</b><span>本地文件 · GitHub 导入</span></button>
+            <button @click="manageRemote('open')" :disabled="sftp.busy"><b>⇅　远程文件</b><span>浏览目录 · 上传与下载</span></button>
+          </div>
           <template v-if="ov">
             <div class="stats-grid">
               <div class="stat-card">
@@ -3385,5 +3394,6 @@
     if (window.ElementPlusLocaleZhCn) app.use(EP, { locale: window.ElementPlusLocaleZhCn });
     else app.use(EP);
   } catch (e) { app.use(EP); }
+  if (window.AtomStudio) app.component('atom-studio',window.AtomStudio);
   app.mount('#app');
 })();

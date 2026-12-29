@@ -7,7 +7,11 @@ HERE = SPECPATH
 ROOT = os.path.abspath(os.path.join(HERE, '..'))          # 科研助手
 WEBUI = os.path.join(ROOT, 'webui')
 
-datas = []
+NEXT = os.path.join(ROOT, 'next')
+datas = [(os.path.join(NEXT, 'recipes'), 'recipes'),
+         (os.path.join(ROOT, '_hfssh.cs'), 'observer')]
+for file in ('query.ps1','worker.py','scan.py','results.py','monitor.sh'):
+    datas.append((os.path.join(NEXT,'observer',file),'observer'))
 binaries = []
 hiddenimports = []
 
@@ -32,7 +36,7 @@ datas += [
 
 a = Analysis(
     [os.path.join(HERE, 'launcher.py')],
-    pathex=[os.path.join(WEBUI, 'backend'), HERE],
+    pathex=[os.path.join(WEBUI, 'backend'), HERE, NEXT],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
@@ -48,7 +52,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='AtomFlow',
+    name='AtomFlow-M7',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -68,5 +72,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name='AtomFlow',
+    name='AtomFlow-M7',
 )

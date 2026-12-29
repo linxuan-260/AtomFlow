@@ -34,10 +34,10 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-APP_NAME = 'AtomFlow'
-APP_ID = 'AtomFlow'
-MUTEX_NAME = 'Local\\AtomFlow_Desktop'
-APP_USER_MODEL_ID = 'AtomFlow.Desktop.1'
+APP_NAME = 'AtomFlow M7'
+APP_ID = 'AtomFlowM7'
+MUTEX_NAME = 'Local\\AtomFlow_M7_Desktop'
+APP_USER_MODEL_ID = 'AtomFlow.Desktop.7'
 DEFAULT_W = 1440
 DEFAULT_H = 900
 MIN_W, MIN_H = 1024, 640
@@ -50,8 +50,8 @@ HERE = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resol
 MEI = Path(getattr(sys, '_MEIPASS', '')) if FROZEN else None
 
 USER_DIR = Path(os.environ.get('USERPROFILE', str(Path.home()))) / '.hf_assistant'
-DATA_DIR = USER_DIR / 'webui'
-STATE_FILE = USER_DIR / 'desktop_state.json'
+DATA_DIR = USER_DIR / 'webui-m7'
+STATE_FILE = USER_DIR / 'desktop_m7.json'
 LOG_DIR = DATA_DIR / 'logs'
 LOG_FILE = LOG_DIR / 'desktop.log'
 
@@ -82,6 +82,8 @@ def asset_path(name):
 
 def find_root():
     """定位 科研助手 根目录（含 config.json / _hfssh.cs / hf.ps1 / tasks.json）。"""
+    if FROZEN:
+        return HERE if all((HERE / f).is_file() for f in ('hf.ps1','_hfssh.cs','config.json')) else None
     env = os.environ.get('HF_ASSISTANT_HOME')
     if env and (Path(env) / 'config.json').exists():
         return Path(env)
@@ -342,7 +344,7 @@ class DesktopApp:
             DATA_DIR.mkdir(parents=True, exist_ok=True)
         except Exception:
             pass
-        os.environ.setdefault('HF_ASSISTANT_HOME', str(self.root))
+        os.environ['HF_ASSISTANT_HOME'] = str(self.root)
         os.environ.setdefault('HF_WEB_DATA', str(DATA_DIR))
         self.base_url = None
         self.server = LocalServer(backend_dir(self.root))
@@ -819,6 +821,11 @@ class DesktopApp:
                     out['env_home'] = os.environ.get('HF_ASSISTANT_HOME')
                     out['env_data'] = os.environ.get('HF_WEB_DATA')
                     raise RuntimeError('meta failed: ' + out['httpError'])
+                if FROZEN:
+                    assert (HERE/'runtime/ssh/Posh-SSH/4.0.0/Assembly/Renci.SshNet.dll').is_file()
+                    assert (MEI/'observer/worker.py').is_file() and (MEI/'frontend/studio.js').is_file()
+                    import studio_api
+                    assert len(studio_api.builtins()) == 3
                 out['meta'] = {'mock': m.get('mock'), 'version': m.get('version'),
                                'user': (m.get('auth') or {}).get('user'),
                                'loggedIn': (m.get('auth') or {}).get('loggedIn'),

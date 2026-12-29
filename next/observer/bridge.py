@@ -21,7 +21,7 @@ def endpoint(home, pid, host, prefix):
     fp = directory / ('jump_fingerprint.txt' if prefix else 'hostfingerprint.txt')
     cred = directory / (prefix + 'cred.xml')
     if not cred.is_file() or cred.is_symlink() or not fp.is_file() or fp.is_symlink():
-        raise ValueError('缺少已保存凭据或指纹，请在 Beta 4 核对并保存')
+        raise ValueError('缺少已保存凭据或指纹，请在服务器管理中核对并保存')
     fingerprint = valid(fp.read_text(encoding='utf-8-sig').strip(), r'(?:[0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2}')
     return dict(asdict(host), fingerprint=fingerprint)
 
@@ -43,7 +43,7 @@ class ReadSession:
             raise ValueError('不支持重定向的凭据目录')
         assembly = self.install / 'runtime/ssh/Posh-SSH/4.0.0/Assembly'
         if not (assembly / 'Renci.SshNet.dll').is_file():
-            raise ValueError('未找到默认路径下的 Beta 4 运行库')
+            raise ValueError('缺少随附的 SSH 组件，请完整解压程序目录')
         req = dict(op=op, credDir=str(directory),
                    endpoint=endpoint(self.home, p.id, p.endpoint, ''),
                    jump=endpoint(self.home, p.id, p.jump, 'jump_') if p.jump else None)
@@ -89,6 +89,7 @@ def invoke(request):
     args = [str(shell), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', str(HERE / 'query.ps1')]
     env = {k: v for k, v in os.environ.items()
            if not k.upper().startswith("HF_") and k.upper() != "PSMODULEPATH"}
+    env['ATOMFLOW_RUNTIME'] = str(Path(sys.executable).resolve().parent)
     try:
         result = subprocess.run(args, input=(json.dumps(request) + '\n').encode('ascii'),
                                 capture_output=True, timeout=1800 if request['op']=='download' else 65, env=env, creationflags=subprocess.CREATE_NO_WINDOW)

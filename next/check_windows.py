@@ -75,7 +75,7 @@ os.environ.pop("PSModulePath", None)
 root = Path(__file__).resolve().parents[1]
 with TemporaryDirectory() as temp:
     base = Path(temp)
-    install = base / 'Programs/AtomFlow'
+    install = base / 'Portable M7'
     assembly = 'ssh/Posh-SSH/4.0.0/Assembly'
     shutil.copytree(root/'desktop/vendor'/assembly, install/'runtime'/assembly)
     for source in [root/'_hfssh.cs', root/'webui/backend/ps/monitor.sh', bridge.HERE/'query.ps1',bridge.HERE/'worker.py',bridge.HERE/'scan.py']:
@@ -90,7 +90,7 @@ with TemporaryDirectory() as temp:
         "$ErrorActionPreference='Stop'; $s=ConvertTo-SecureString 'demo' -AsPlainText -Force; [PSCredential]::new('test',$s) | Export-Clixml -LiteralPath $env:DEMOFILE"],
         env=dict(os.environ, DEMOFILE=str(folder/'cred.xml')), check=True)
     reader = bridge.ReadSession(bridge.profiles(base)[0],base,install)
-    with patch.dict(os.environ,LOCALAPPDATA=temp), patch.multiple(bridge, PACKED=True,HERE=base):
+    with patch.object(sys,'executable',str(install/'AtomFlow-M7.exe')), patch.dict(os.environ,LOCALAPPDATA=temp), patch.multiple(bridge, PACKED=True,HERE=base):
         assert reader.query('list','/home')[0][:2] == ('D','目录')
         req = reader.request('list','/')
         req.update(op='dispatch',node='node04',job=dict(action='prepare',key='a'*32))
