@@ -37,6 +37,7 @@ from tempfile import TemporaryDirectory
 import json, shutil
 from observer import bridge
 
+os.environ.pop("PSModulePath", None)
 root = Path(__file__).resolve().parents[1]
 with TemporaryDirectory() as temp:
     base = Path(temp)

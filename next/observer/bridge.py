@@ -87,7 +87,8 @@ def invoke(request):
         raise RuntimeError('真实查询仅在独立 Windows 测试包内启用')
     shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     args = [str(shell), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', str(HERE / 'query.ps1')]
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith('HF_')}
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith("HF_") and k.upper() != "PSMODULEPATH"}
     try:
         result = subprocess.run(args, input=(json.dumps(request) + '\n').encode('ascii'),
                                 capture_output=True, timeout=65, env=env, creationflags=subprocess.CREATE_NO_WINDOW)

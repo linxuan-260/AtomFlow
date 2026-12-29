@@ -12,10 +12,10 @@ jobs:
       run:
         working-directory: next
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - run: python -B -m unittest discover -s tests -v
@@ -26,7 +26,7 @@ jobs:
           $p = Start-Process ./dist/AtomFlow-M2-ReadOnly.exe -ArgumentList '--self-test' -PassThru -Wait
           if ($p.ExitCode -ne 0) {exit 1}
         timeout-minutes: 2
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: AtomFlow-M2-ReadOnly
           path: next/dist/AtomFlow-M2-ReadOnly.exe
