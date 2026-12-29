@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "id": "Python",
+  "required": ["main.py"],
+  "argv": ["python", "main.py"],
+  "cpu": 1,
+  "gpu": 0,
+  "note": "请核对服务器上的 Python 环境和项目依赖。"
+}
