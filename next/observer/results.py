@@ -68,7 +68,7 @@ def gpu_report():
     cards = query(['nvidia-smi','--query-gpu=name,driver_version,utilization.gpu,memory.used,memory.total',
                    '--format=csv,noheader'])
     cache = query(['ldconfig','-p']) if shutil.which('ldconfig') else ''
-    paths = [p for p in os.getenv('LD_LIBRARY_PATH','').split(':') if p.startswith('/')]
+    paths = [p for p in os.getenv('LD_LIBRARY_PATH','').split(os.pathsep) if os.path.isabs(p)]
     libs = []
     for p in paths:
         f = os.path.join(p,'libcusolver.so.10')
