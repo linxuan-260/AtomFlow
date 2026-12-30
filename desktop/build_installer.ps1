@@ -29,6 +29,7 @@ New-Item -ItemType Directory -Path $stage -Force | Out-Null
 
 Write-Host '[2/5] 组装独立运行目录（PyInstaller + 配置脚本 + SSH 组件）...'
 Copy-Item -Recurse -Force (Join-Path $built '*') $stage
+Rename-Item -LiteralPath (Join-Path $stage 'AtomFlow.exe') -NewName 'AtomFlow-Beta5.exe'
 foreach ($f in @('hf.ps1', 'hf.cmd', '_hfssh.cs', 'config.example.json', 'VERSION', 'LICENSE', 'THIRD_PARTY_NOTICES.md')) {
     Copy-Item -Force (Join-Path $root $f) (Join-Path $stage $f)
 }

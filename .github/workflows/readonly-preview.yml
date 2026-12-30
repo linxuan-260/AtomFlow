@@ -1,0 +1,30 @@
+name: M7 desktop preview
+on:
+  push:
+    branches: [refactor/desktop-m7]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r desktop/requirements-desktop.txt paramiko==4.0.0
+      - run: python -B -m unittest discover -s tests
+        working-directory: next
+      - run: python check_windows.py
+        working-directory: next
+      - run: node --test tests/submission_feedback.test.js
+      - run: ./desktop/build_m7.ps1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: AtomFlow-M7
+          path: desktop/dist/AtomFlow-M7/
+          include-hidden-files: true
+          if-no-files-found: error

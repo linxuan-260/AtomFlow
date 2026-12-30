@@ -25,7 +25,7 @@ namespace AtomFlowUninstall
                     "AtomFlow 卸载", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (r != DialogResult.Yes) return 0;
             }
-            Process[] running = Process.GetProcessesByName("AtomFlow");
+            Process[] running = Process.GetProcessesByName("AtomFlow-Beta5");
             if (running.Length > 0)
             {
                 if (!silent) MessageBox.Show("AtomFlow 正在运行，请先退出 AtomFlow 再卸载。", "AtomFlow 卸载", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -34,19 +34,19 @@ namespace AtomFlowUninstall
             try
             {
                 // Remove uninstall registration only if it points to this installation.
-                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\AtomFlow", true))
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\AtomFlow-Beta5", true))
                 {
                     if (k != null)
                     {
                         string loc = Convert.ToString(k.GetValue("InstallLocation") ?? "").TrimEnd(Path.DirectorySeparatorChar);
                         if (loc.Length == 0 || string.Equals(loc, appDir, StringComparison.OrdinalIgnoreCase))
-                            Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\AtomFlow", false);
+                            Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\AtomFlow-Beta5", false);
                     }
                 }
-                RemoveShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "AtomFlow.lnk"), appDir);
-                RemoveShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "AtomFlow.lnk"), appDir);
+                RemoveShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "AtomFlow Beta 5.0.lnk"), appDir);
+                RemoveShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "AtomFlow Beta 5.0.lnk"), appDir);
 
-                string[] files = new string[] { "AtomFlow.exe", "hf.ps1", "hf.cmd", "_hfssh.cs", "config.example.json", "VERSION", "LICENSE", "THIRD_PARTY_NOTICES.md", "README-BETA.txt",
+                string[] files = new string[] { "AtomFlow-Beta5.exe", "hf.ps1", "hf.cmd", "_hfssh.cs", "config.example.json", "VERSION", "LICENSE", "THIRD_PARTY_NOTICES.md", "README-BETA.txt",
                     "licenses/echarts-notice.txt", "licenses/echarts.txt", "licenses/element-plus.txt", "licenses/posh-ssh.txt", "licenses/vue.txt" };
                 foreach (string f in files)
                 {

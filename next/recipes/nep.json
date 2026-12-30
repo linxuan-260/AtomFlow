@@ -1,0 +1,1 @@
+{"version":1,"id":"NEP","required":["nep.in","train.xyz"],"argv":["nep"],"cpu":1,"gpu":1,"note":"训练模板。请核对 test.xyz 是否必需、数据集格式和 GPU 环境。"}

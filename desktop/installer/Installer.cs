@@ -127,7 +127,7 @@ namespace AtomFlowSetup
             statusLabel.Text = "安装完成。";
             if (launchBox.Checked)
             {
-                try { Process.Start(Path.Combine(dir, "AtomFlow.exe")); } catch { }
+                try { Process.Start(Path.Combine(dir, "AtomFlow-Beta5.exe")); } catch { }
             }
             MessageBox.Show(this, "AtomFlow 已安装完成。\r\n\r\n安装目录：" + dir + "\r\n请从桌面或开始菜单打开 AtomFlow，填写服务器信息并连接。",
                 "AtomFlow 安装", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -138,10 +138,10 @@ namespace AtomFlowSetup
     public static class Installer
     {
         public const string AppName = "AtomFlow";
-        public const string AppVersion = "1.0.0-beta.4";
+        public const string AppVersion = "1.0.0-beta.5";
         public static string DefaultDir
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "AtomFlow"); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "AtomFlow-Beta5"); }
         }
 
         [STAThread]
@@ -185,7 +185,7 @@ namespace AtomFlowSetup
                 string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
                 if (dir.StartsWith(win + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return "不能安装到 Windows 系统目录。";
 
-                Process[] running = Process.GetProcessesByName("AtomFlow");
+                Process[] running = Process.GetProcessesByName("AtomFlow-Beta5");
                 if (running.Length > 0) return "AtomFlow 正在运行，请先退出 AtomFlow 后重试安装（未终止任何进程）。";
 
                 if (progress != null) progress("正在创建安装目录…");
@@ -223,11 +223,11 @@ namespace AtomFlowSetup
                 if (!File.Exists(cfg) && File.Exists(example)) File.Copy(example, cfg, false);
 
                 if (progress != null) progress("正在创建快捷方式…");
-                string exe = Path.Combine(dir, "AtomFlow.exe");
+                string exe = Path.Combine(dir, "AtomFlow-Beta5.exe");
                 try
                 {
-                    string desktop = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "AtomFlow.lnk");
-                    string programs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "AtomFlow.lnk");
+                    string desktop = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "AtomFlow Beta 5.0.lnk");
+                    string programs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "AtomFlow Beta 5.0.lnk");
                     CreateShortcut(desktop, exe, dir, exe, "AtomFlow — 通用科研计算任务管理");
                     CreateShortcut(programs, exe, dir, exe, "AtomFlow — 通用科研计算任务管理");
                 }
@@ -260,7 +260,7 @@ namespace AtomFlowSetup
         private static void RegisterUninstall(string dir, string exe)
         {
             string unins = Path.Combine(dir, "Uninstall.exe");
-            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\AtomFlow"))
+            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\AtomFlow-Beta5"))
             {
                 if (k == null) return;
                 k.SetValue("DisplayName", "AtomFlow " + AppVersion);

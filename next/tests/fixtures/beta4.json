@@ -1,0 +1,23 @@
+{
+  "baseline": "1b8a54e381e5c68b34a754251225fa2037f8c75b",
+  "plans": [
+    {"names":["VASP20"],"cpu":20,"gpu":0,"script":"start.sh","arg":"check92"},
+    {"names":["pressure92"],"cpu":20,"gpu":0,"script":"start.sh","arg":"scan"},
+    {"names":["RAnew"],"cpu":20,"gpu":0,"script":"start.sh","arg":"RAnew"},
+    {"names":["conv92","cut92"],"cpu":20,"gpu":0,"script":"start.sh","arg":"full"},
+    {"names":["RA873","RA1500","pair300","SAnew","RAzero1","RAzero2","RAzero3","SAzero1","SAzero2","SAzero3"],"cpu":1,"gpu":1,"script":"start.sh","arg":"full"},
+    {"names":["Hf_check"],"cpu":1,"gpu":1,"script":"run.sh","arg":"quick"}
+  ],
+  "manual":["GKRA1","GKRA2","GKRA3","GKSA1","GKSA2","GKSA3","unknown"],
+  "servers":{"activeId":"srv-demo","servers":[
+    {"id":"srv-demo","host":"head.invalid","user":"demo","nodes":["node05"],"rememberPassword":true,"autoLogin":false},
+    {"id":"srv-other","host":"other.invalid","user":"demo","nodes":["node05"],"rememberPassword":false,"autoLogin":false}
+  ]},
+  "legacy":[
+    {"name":"sample","node":"node05","dir":"/fixture/job-a","time":"2026-01-01 10:00:00","pid":"10"},
+    {"name":"sample","node":"node05","dir":"/fixture/job-b","time":"2026-01-02 10:00:00","pid":"11"}
+  ],
+  "workspace":{"schema":"atomflow.workspace.v1","name":"Demo","identifier":"demo","uuid":"00000000-0000-4000-8000-000000000001"},
+  "run":{"schema":"atomflow.task.v1","taskName":"sample","ownerUuid":"00000000-0000-4000-8000-000000000001","taskUuid":"00000000-0000-4000-8000-000000000002","node":"node05","pid":"12","processStartTime":"321","exitCode":0},
+  "manifest":{"schema":"atomflow.task.v1","name":"sample","command":"python main.py","resources":{"cpu":1,"gpu":0}}
+}

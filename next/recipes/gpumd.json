@@ -1,0 +1,1 @@
+{"version":1,"id":"GPUMD","required":["run.in","model.xyz"],"argv":["gpumd"],"cpu":1,"gpu":1,"note":"请核对 run.in 引用的势函数文件、CUDA 版本和 gpumd 路径。"}

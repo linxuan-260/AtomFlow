@@ -800,4 +800,8 @@ def api_logs_recent():
 # --------------------------------------------------------------------------
 
 if FRONTEND.exists():
+    if not getattr(sys,'frozen',False):
+        sys.path.insert(0,str(WEBUI.parent/'next'))
+    import studio_api
+    app.include_router(studio_api.router)
     app.mount('/', StaticFiles(directory=str(FRONTEND), html=True), name='frontend')
