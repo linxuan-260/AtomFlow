@@ -57,14 +57,15 @@
     components: { ChartBox },
     data() {
       return {
+        taskQuery: '',
         nav: [
           { key: 'overview', glyph: '▦', label: '总览', title: '总览', sub: '超算资源与任务一屏掌握' },
           { key: 'monitor', glyph: '◫', label: '精简监控', title: '精简监控', sub: '集群与账号 · 只读' },
           { key: 'nodes', glyph: '▤', label: '超算节点', title: '超算节点', sub: '计算节点资源与进程' },
           { key: 'gpu', glyph: '◈', label: 'GPU 监控', title: 'GPU 监控', sub: 'GPU 利用率 · 显存 · 进程' },
-          { key: 'studio', glyph: '◇', label: '任务中心', title: '任务中心', sub: '插件任务 · 日志与结果' },
+          { key: 'studio', glyph: '◇', label: '任务中心', title: '任务中心', sub: '插件任务 · 工作空间任务' },
           { key: 'tasks', glyph: '▷', label: '工作空间任务', title: '工作空间任务', sub: '进度与 ETA 由真实日志计算' },
-          { key: 'packages', glyph: '□', label: '任务/计算包', title: '通用计算任务管理', sub: '本地上传 · 模板 · atomflow.json · 标准计算包（GitHub 可选）' },
+          { key: 'packages', glyph: '□', label: '计算包', title: '通用计算任务管理', sub: '本地上传 · 模板 · atomflow.json · 标准计算包（GitHub 可选）' },
           { key: 'results', glyph: '⇩', label: '计算结果', title: '计算结果', sub: '本地报告归档与拉取' },
           { key: 'history', glyph: '◷', label: '历史记录', title: '历史记录', sub: '历次任务与结果归档' },
           { key: 'sync', glyph: '⌘', label: 'GitHub 同步', title: 'GitHub 同步', sub: '计算结果归档推送' },
@@ -170,7 +171,9 @@
         const p = this.servers.find(x => x.id === this.login.profileId);
         return !!(p && p.hasStoredJumpPassword);
       },
-      pageInfo() { return this.nav.find(n => n.key === this.page) || this.nav[0]; },
+      inTaskCenter() { return ['studio', 'tasks'].includes(this.page); },
+      sidebarItems() { return this.nav.filter(n => n.key !== 'tasks'); },
+      pageInfo() { return this.nav.find(n => n.key === (this.inTaskCenter ? 'studio' : this.page)) || this.nav[0]; },
       pageTitle() { return this.pageInfo.title; },
       pageSub() { return this.pageInfo.sub; },
       lastUpdateText() { return this.lastUpdate ? this.fmtClock(this.lastUpdate) : '—'; },
@@ -229,7 +232,9 @@
       },
       hiddenRuns() { return this.scopedTasks.filter(t => this.isHiddenRun(t)); },
       visibleTasks() {
-        return this.showHiddenRuns ? this.hiddenRuns : this.scopedTasks.filter(t => !this.isHiddenRun(t));
+        const rows = this.showHiddenRuns ? this.hiddenRuns : this.scopedTasks.filter(t => !this.isHiddenRun(t));
+        const q = this.taskQuery.trim().toLowerCase();
+        return q ? rows.filter(t => [t.name,t.node,t.taskUuid,t.id].join(' ').toLowerCase().includes(q)) : rows;
       },
       chosenRuns() {
         return this.visibleTasks.filter(t => this.canHideRun(t) && this.selectedRuns.includes(this.runKey(t)));
@@ -1995,7 +2000,7 @@
 <div v-else class="shell">
   <aside class="sidebar">
     <div class="brand">
-      <div class="brand-title"><span class="dot"></span>AtomFlow</div>
+      <div class="brand-title"><span class="dot"></span>AtomFlow <small style="font-size:11px">Beta 5.0</small></div>
     </div>
     <nav v-if="liteActive" class="nav">
       <div v-for="tab in [{key:'all',label:'集群概况'},{key:'nodes',label:'节点使用'},{key:'jobs',label:'账号监控'}]"
@@ -2003,9 +2008,9 @@
       <div class="nav-item" @click="setLite(false)">返回完整版</div>
     </nav>
     <nav v-else class="nav">
-      <div v-for="it in nav" :key="it.key" class="nav-item" :class="{active: page === it.key, disabled: navDisabled(it.key)}" @click="go(it.key)">
+      <div v-for="it in sidebarItems" :key="it.key" class="nav-item" :class="{active: it.key === 'studio' ? inTaskCenter : page === it.key, disabled: navDisabled(it.key)}" @click="go(it.key === 'studio' && inTaskCenter ? page : it.key)">
         <span class="nav-glyph">{{ it.glyph }}</span><span>{{ it.label }}</span>
-        <span v-if="it.key === 'tasks' && runningCount > 0" class="nav-badge">{{ runningCount }}</span>
+        <span v-if="it.key === 'studio' && runningCount > 0" class="nav-badge" title="工作空间运行中">{{ runningCount }}</span>
       </div>
     </nav>
     <div class="sidebar-foot">
@@ -2159,11 +2164,19 @@
           </div>
         </template>
 
-        <atom-studio v-if="page === 'studio'" ref="studio" :key="sessionEpoch + ':' + (activeWorkspace?.uuid || '')" :profile="activeProfile?.id" :mock="isMock" @open-page="go"></atom-studio>
+        <div v-if="inTaskCenter" class="ws-task-bar card" style="flex-wrap:wrap">
+          <el-radio-group :model-value="page" @change="go" size="small" aria-label="任务来源">
+            <el-radio-button value="studio" label="studio">插件任务</el-radio-button>
+            <el-radio-button value="tasks" label="tasks">工作空间任务</el-radio-button>
+          </el-radio-group>
+          <span style="flex:1"></span>
+          <el-input v-model="taskQuery" size="small" placeholder="搜索任务名、节点或 ID" clearable style="width:250px;max-width:100%"/>
+        </div>
+        <atom-studio v-model:query="taskQuery" v-if="page === 'studio'" ref="studio" :key="sessionEpoch + ':' + (activeWorkspace?.uuid || '')" :profile="activeProfile?.id" :mock="isMock" @open-page="go"></atom-studio>
         <!-- ================= 总览 ================= -->
         <template v-if="page === 'overview'">
           <div class="af-actions">
-            <button @click="go('studio')"><b>◇　任务中心</b><span>插件提交 · 日志 · 下载</span></button>
+            <button @click="go('studio')"><b>◇　任务中心</b><span>插件任务 · 工作空间任务</span></button>
             <button @click="go('packages')"><b>□　计算包</b><span>本地文件 · GitHub 导入</span></button>
             <button @click="manageRemote('open')" :disabled="sftp.busy"><b>⇅　远程文件</b><span>浏览目录 · 上传与下载</span></button>
           </div>
@@ -2378,7 +2391,7 @@
             <span class="spacer"></span>
             <el-button size="small" :loading="loading" @click="manualRefresh()">刷新</el-button>
           </div>
-          <div v-if="!visibleTasks.length" class="empty">{{ showHiddenRuns ? '暂无隐藏任务' : hiddenRuns.length ? '当前列表为空，可在「已隐藏」中恢复任务' : ws.configured ? '当前工作空间暂无任务（可取消「仅当前工作空间」查看其他/未识别旧记录）' : '暂无任务记录（tasks.json 为空）' }}</div>
+          <div v-if="!visibleTasks.length" class="empty">{{ taskQuery.trim() ? '没有匹配的工作空间任务' : showHiddenRuns ? '暂无隐藏任务' : hiddenRuns.length ? '当前列表为空，可在「已隐藏」中恢复任务' : ws.configured ? '当前工作空间暂无任务（可取消「仅当前工作空间」查看其他/未识别旧记录）' : '暂无任务记录（tasks.json 为空）' }}</div>
           <div class="tasks-grid">
             <div v-for="t in visibleTasks" :key="runKey(t)" class="card task-card" :class="t.status">
               <div class="accent"></div>

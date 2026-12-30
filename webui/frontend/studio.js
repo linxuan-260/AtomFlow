@@ -1,15 +1,15 @@
 /* Declarative recipes and M5 journals in the desktop shell. */
 window.AtomStudio = {
-  props:['profile','mock'], emits:['open-page'],
+  props:['profile','mock','query'], emits:['open-page','update:query'],
   data(){return {
     rows:[], scope:'', workspace:'', nodes:[], recipes:[], custom:null, busy:'', error:'',
-    selected:null, filter:'', query:'', log:'', progress:'', items:[], follow:false,
+    selected:null, filter:'', log:'', progress:'', items:[], follow:false,
     tab:'log', planning:false, files:[], name:'', node:'', command:'', cpu:1, gpu:0,
     recipe:'manual', approval:null, timer:null, alive:true, gpuInfo:null, destination:''
   }},
   computed:{
     filtered(){return this.rows.filter(r=>(!this.filter||r.state===this.filter)&&
-      [r.name,r.node,r.id].join(' ').toLowerCase().includes(this.query.toLowerCase()))},
+      [r.name,r.node,r.id].join(' ').toLowerCase().includes((this.query||'').trim().toLowerCase()))},
     current(){return this.rows.find(r=>r.key===this.selected)},
     preset(){return this.recipes.find(r=>r.id===this.recipe)},
     statuses(){return {running:'运行中',completed:'已完成',failed:'失败',unconfirmed:'待核实',rejected:'未启动'}},
@@ -103,7 +103,7 @@ window.AtomStudio = {
       const token=this.approval.token
       try{
         const d=await this.call('submit',{token,confirm:true,files:await this.contents()})
-        this.rows=d.rows;this.planning=false;this.name='';this.node='';this.files=[];this.clear();this.filter='';this.query=''
+        this.rows=d.rows;this.planning=false;this.name='';this.node='';this.files=[];this.clear();this.filter='';this.$emit('update:query','')
         if(d.state==='unconfirmed'||d.state==='rejected')this.error=this.statuses[d.state]+'，请核对记录，勿直接重提'
         else ElementPlus.ElMessage.success('提交返回 · '+this.statuses[d.state])
       }catch(e){throw Error('请先核对任务记录，勿重复提交。'+e.message)}finally{this.approval=null}
@@ -124,11 +124,11 @@ window.AtomStudio = {
     </div>
     <el-alert v-if="error&&!planning" :title="error" type="warning" :closable="false"/>
     <div class="af-tools">
-      <el-input v-model="query" size="small" placeholder="搜索任务名、节点或 ID" clearable style="width:260px"/>
+
       <el-button v-if="filter" size="small" @click="filter=''">全部状态 ×</el-button>
       <span class="muted">{{busy||('共 '+filtered.length+' 条')}}</span>
     </div>
-    <el-table :data="filtered" row-key="key" highlight-current-row @row-click="pick" max-height="325" empty-text="暂无匹配任务 · 原版任务请查看「工作空间任务」">
+    <el-table :data="filtered" row-key="key" highlight-current-row @row-click="pick" max-height="325" empty-text="暂无匹配的插件任务">
       <el-table-column prop="name" label="任务名称" min-width="160" show-overflow-tooltip/>
       <el-table-column prop="node" label="节点" width="105"/>
       <el-table-column label="状态" width="112"><template #default="{row:r}"><span :class="['af-state',r.state]">{{statuses[r.state]}}</span></template></el-table-column>

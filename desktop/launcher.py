@@ -34,9 +34,9 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-APP_NAME = 'AtomFlow M7'
-APP_ID = 'AtomFlowM7'
-MUTEX_NAME = 'Local\\AtomFlow_M7_Desktop'
+APP_NAME = 'AtomFlow Beta 5.0'
+APP_ID = 'AtomFlowBeta5'
+MUTEX_NAME = 'Local\\AtomFlow_Beta5_Desktop'
 APP_USER_MODEL_ID = 'AtomFlow.Desktop.7'
 DEFAULT_W = 1440
 DEFAULT_H = 900
